@@ -1,0 +1,30 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: pg-restore
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie
+  storage:
+    storageClass: standard
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      memory: 512Mi
+  bootstrap:
+    recovery:
+      source: pg-origin
+      database: tasks_db
+      owner: tasks_app
+      recoveryTarget:
+        targetTime: "TARGET_TIME_REQUIRED_USE_MAKE_DB_RESTORE_DRILL"
+  externalClusters:
+    - name: pg-origin
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters:
+          barmanObjectName: rustfs-store
+          serverName: pg
