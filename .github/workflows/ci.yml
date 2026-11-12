@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  yamllint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install "yamllint==$(make -s print-YAMLLINT_VERSION)"
+      - run: make lint-yaml
+
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kubeconform
+        run: |
+          version="$(make -s print-KUBECONFORM_VERSION)"
+          curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${version}/kubeconform-linux-amd64.tar.gz" | tar xz
+          sudo mv kubeconform /usr/local/bin/
+      - run: make lint-manifests
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install helm, helmfile and kubeconform
+        run: |
+          helm_version="$(make -s print-HELM_VERSION)"
+          helmfile_version="$(make -s print-HELMFILE_VERSION)"
+          kubeconform_version="$(make -s print-KUBECONFORM_VERSION)"
+          curl -sSfL "https://get.helm.sh/helm-${helm_version}-linux-amd64.tar.gz" | tar xz
+          sudo mv linux-amd64/helm /usr/local/bin/helm
+          helmfile_url="https://github.com/helmfile/helmfile/releases/download/${helmfile_version}"
+          curl -sSfL "${helmfile_url}/helmfile_${helmfile_version#v}_linux_amd64.tar.gz" | tar xz helmfile
+          sudo mv helmfile /usr/local/bin/
+          curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${kubeconform_version}/kubeconform-linux-amd64.tar.gz" | tar xz
+          sudo mv kubeconform /usr/local/bin/
+          helm version --short
+          helmfile --version
+      - run: make lint-helm
+
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install promtool and PyYAML
+        run: |
+          version="$(make -s print-PROMTOOL_VERSION)"
+          release_url="https://github.com/prometheus/prometheus/releases/download/v${version}"
+          curl -sSfL "${release_url}/prometheus-${version}.linux-amd64.tar.gz" | tar xz
+          sudo mv "prometheus-${version}.linux-amd64/promtool" /usr/local/bin/
+          pip install "pyyaml==6.0.2"
+      - run: make lint-rules
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck
+        run: |
+          version="$(make -s print-SHELLCHECK_VERSION)"
+          release_url="https://github.com/koalaman/shellcheck/releases/download/${version}"
+          curl -sSfL "${release_url}/shellcheck-${version}.linux.x86_64.tar.xz" | tar xJ
+          sudo mv "shellcheck-${version}/shellcheck" /usr/local/bin/
+      - run: make lint-scripts
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

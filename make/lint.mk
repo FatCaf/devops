@@ -1,0 +1,35 @@
+.PHONY: lint lint-yaml lint-manifests lint-helm lint-rules lint-scripts
+
+CRDS_CATALOG := https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+KUBECONFORM := kubeconform -strict -summary -schema-location default -schema-location '$(CRDS_CATALOG)'
+MANIFEST_DIRS := k8s/base k8s/smoke-tests k8s/platform/postgres k8s/platform/postgres-restore k8s/platform/object-storage/backup
+PROMETHEUS_RULE_FILES := k8s/platform/postgres/prometheusrule.yaml
+SHELL_SCRIPTS := $(wildcard scripts/*.sh)
+
+lint: lint-yaml lint-manifests lint-helm lint-rules lint-scripts ## Run the same checks as CI locally
+
+lint-yaml: ## yamllint the whole repo
+	yamllint --strict .
+
+lint-manifests: ## kubeconform every kustomization, CRDs included
+	@set -eo pipefail; for dir in $(MANIFEST_DIRS); do \
+		echo "--- $$dir"; \
+		kubectl kustomize "$$dir" | $(KUBECONFORM); \
+	done
+
+lint-helm: ## helmfile lint and kubeconform of the rendered releases
+	helmfile lint
+	set -o pipefail; helmfile template --include-crds=false | $(KUBECONFORM) -skip CustomResourceDefinition
+
+lint-rules: ## promtool check rules on every PrometheusRule spec
+	@set -eo pipefail; for file in $(PROMETHEUS_RULE_FILES); do \
+		echo "--- $$file"; \
+		python3 -c 'import sys, yaml; yaml.safe_dump(yaml.safe_load(sys.stdin)["spec"], sys.stdout)' < "$$file" | promtool check rules; \
+	done
+
+lint-scripts: ## bash -n and shellcheck on scripts/*.sh
+	@set -eo pipefail; for script in $(SHELL_SCRIPTS); do bash -n "$$script"; done
+	shellcheck $(SHELL_SCRIPTS)
+
+print-%:
+	@echo '$($*)'
