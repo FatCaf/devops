@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: application
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: smoke-tests
+    includeTemplates: true
+
+resources:
+  - ingress-echo.yaml
+  - dnsutils.yaml
+  - pvc-test.yaml
