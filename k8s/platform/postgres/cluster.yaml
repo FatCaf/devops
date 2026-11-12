@@ -1,0 +1,45 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: pg
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie
+
+  storage:
+    storageClass: standard-retain
+    size: 1Gi
+
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      memory: 512Mi
+
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: preferred
+
+  postgresql:
+    parameters:
+      shared_buffers: 64MB
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+
+  bootstrap:
+    initdb:
+      database: tasks_db
+      owner: tasks_app
+      postInitApplicationSQL:
+        - CREATE TABLE tasks (id bigserial PRIMARY KEY, title text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())
+        - ALTER TABLE tasks OWNER TO tasks_app
+
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: rustfs-store

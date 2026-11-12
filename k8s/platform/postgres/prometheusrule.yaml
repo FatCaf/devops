@@ -1,0 +1,90 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: pg-alerts
+  labels:
+    cnpg.io/cluster: pg
+    app.kubernetes.io/component: alerts
+spec:
+  groups:
+    - name: cnpg.rules
+      rules:
+        - alert: CNPGInstanceDown
+          expr: cnpg_collector_up == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "PostgreSQL instance {{ $labels.pod }} is not reachable by its exporter"
+            description: "cnpg_collector_up has been 0 for {{ $labels.namespace }}/{{ $labels.pod }} for more than 1 minute."
+
+        - alert: CNPGNoPrimary
+          expr: sum by (namespace, job) (1 - cnpg_pg_replication_in_recovery) < 1
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Cluster {{ $labels.job }} has no primary"
+            description: >-
+              No instance of {{ $labels.job }} reports pg_is_in_recovery() = false
+              for more than 1 minute: writes are unavailable.
+
+        - alert: CNPGMultiplePrimaries
+          expr: sum by (namespace, job) (1 - cnpg_pg_replication_in_recovery) > 1
+          for: 30s
+          labels:
+            severity: critical
+          annotations:
+            summary: "Cluster {{ $labels.job }} has {{ $value }} primaries"
+            description: "More than one instance of {{ $labels.job }} accepts writes: possible split brain."
+
+        - alert: CNPGReplicationLagHigh
+          expr: cnpg_pg_replication_lag > 30
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Replica {{ $labels.pod }} lags {{ $value | humanizeDuration }} behind the primary"
+            description: "cnpg_pg_replication_lag on {{ $labels.namespace }}/{{ $labels.pod }} is above 30s for more than 2 minutes."
+
+        - alert: CNPGWALArchivingFailing
+          expr: cnpg_pg_stat_archiver_last_failed_time > cnpg_pg_stat_archiver_last_archived_time
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "WAL archiving is failing on {{ $labels.pod }}"
+            description: >-
+              The last WAL archive attempt on {{ $labels.namespace }}/{{ $labels.pod }} failed
+              and nothing has been archived since: the PITR window is not growing.
+
+        - alert: CNPGWALArchivingErrors
+          expr: increase(cnpg_pg_stat_archiver_failed_count[10m]) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "WAL archiving errors on {{ $labels.pod }}"
+            description: "pg_stat_archiver.failed_count on {{ $labels.namespace }}/{{ $labels.pod }} keeps increasing."
+
+        - alert: CNPGLastBackupTooOld
+          expr: >-
+            time() - max by (namespace, job)
+            (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp) > 26 * 3600
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Last base backup of {{ $labels.job }} is older than 26 hours"
+            description: "The daily ScheduledBackup did not produce a new base backup in the object store."
+
+        - alert: CNPGLastBackupFailed
+          expr: >-
+            max by (namespace, job) (barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp)
+            > max by (namespace, job) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The most recent base backup of {{ $labels.job }} failed"
+            description: "barman-cloud reports a failed backup newer than the last available one."

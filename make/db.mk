@@ -1,0 +1,45 @@
+.PHONY: db-apply db-status db-psql db-backup db-backups db-wal db-wal-switch db-now db-restore-drill db-restore-status db-restore-psql db-restore-clean
+
+BARMAN_PLUGIN := barman-cloud.cloudnative-pg.io
+CLEAN_TARGET_TIME = $(shell printf '%s' '$(TARGET_TIME)' | tr -d '\r\n ')
+
+db-apply: ## Starts database
+	kubectl apply --server-side -k k8s/platform/postgres
+	kubectl wait --for=condition=Ready cluster/pg -n database --timeout=600s
+
+db-status: ## Check database status
+	kubectl cnpg status pg -n database
+
+db-psql: ## Enter into database
+	kubectl cnpg psql pg -n database
+
+db-backup: ## Take an on-demand base backup via barman plugin
+	kubectl cnpg backup pg -n database --method=plugin --plugin-name=$(BARMAN_PLUGIN)
+
+db-backups: ## List backups
+	kubectl get backups -n database
+
+db-wal: ## Show WAL position and archiver stats
+	kubectl cnpg psql pg -n database -- -c "SELECT pg_current_wal_lsn(), pg_walfile_name(pg_current_wal_lsn());" -c "SELECT archived_count, failed_count, last_archived_wal, last_archived_time, last_failed_time FROM pg_stat_archiver;"
+
+db-wal-switch: ## Close the current WAL segment so it gets archived now
+	kubectl cnpg psql pg -n database -- -c "SELECT pg_switch_wal();"
+
+db-now: ## Print current DB time in UTC (use as TARGET_TIME)
+	@kubectl cnpg psql pg -n database -- -Atc "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"');" | tr -d '\r'
+
+db-restore-drill: ## PITR into new cluster pg-restore (TARGET_TIME=2026-01-01T00:00:00Z)
+	@[[ "$(CLEAN_TARGET_TIME)" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$$ ]] \
+		|| { echo 'FAIL: TARGET_TIME in UTC is required, e.g. make db-restore-drill TARGET_TIME=$$(make -s db-now)' >&2; exit 1; }
+	kubectl kustomize k8s/platform/postgres-restore \
+		| sed 's|targetTime: .*|targetTime: "$(CLEAN_TARGET_TIME)"|' \
+		| kubectl apply -f -
+
+db-restore-status: ## Show restore cluster status
+	kubectl cnpg status pg-restore -n database
+
+db-restore-psql: ## Enter into restored database
+	kubectl cnpg psql pg-restore -n database -- tasks_db
+
+db-restore-clean: ## Delete the restore drill cluster
+	kubectl delete -k k8s/platform/postgres-restore --ignore-not-found
