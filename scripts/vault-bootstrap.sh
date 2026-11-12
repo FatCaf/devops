@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+NS=vault
+KMS_POD=vault-kms-0
+PRIMARY_POD=vault-0
+TIMEOUT_SECONDS=300
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+KMS_INIT_FILE="$ROOT_DIR/kms.vault-init.json"
+PRIMARY_INIT_FILE="$ROOT_DIR/primary.vault-init.json"
+
+log() { printf '\n==> %s\n' "$*"; }
+fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+
+wait_for_pod_running() {
+  local pod="$1" waited=0 phase
+  until phase="$(kubectl get pod -n "$NS" "$pod" -o jsonpath='{.status.phase}' 2>/dev/null)" && [[ "$phase" == "Running" ]]; do
+    (( waited >= TIMEOUT_SECONDS )) && fail "$pod is not Running after ${TIMEOUT_SECONDS}s (phase: ${phase:-missing})"
+    sleep 3; waited=$((waited + 3))
+  done
+}
+
+vault_status_json() {
+  kubectl exec -n "$NS" "$1" -- vault status -format=json 2>/dev/null || true
+}
+
+wait_for_vault_api() {
+  local pod="$1" waited=0
+  until vault_status_json "$pod" | jq -e 'has("initialized")' >/dev/null 2>&1; do
+    (( waited >= TIMEOUT_SECONDS )) && fail "Vault API in $pod did not respond after ${TIMEOUT_SECONDS}s"
+    sleep 3; waited=$((waited + 3))
+  done
+}
+
+is_initialized() {
+  vault_status_json "$1" | jq -e '.initialized == true' >/dev/null
+}
+
+is_unsealed() {
+  vault_status_json "$1" | jq -e '.sealed == false' >/dev/null
+}
+
+[[ -e "$KMS_INIT_FILE" || -e "$PRIMARY_INIT_FILE" ]] && fail "Init files already exist in $ROOT_DIR, move them away before a new bootstrap"
+
+log "Waiting for $KMS_POD"
+wait_for_pod_running "$KMS_POD"
+wait_for_vault_api "$KMS_POD"
+is_initialized "$KMS_POD" && fail "$KMS_POD is already initialized, this script only bootstraps a fresh cluster"
+
+log "Initializing $KMS_POD"
+kubectl exec -n "$NS" "$KMS_POD" -- vault operator init -key-shares=1 -key-threshold=1 -format=json > "$KMS_INIT_FILE"
+KMS_UNSEAL_KEY="$(jq -r '.unseal_keys_b64[0]' "$KMS_INIT_FILE")"
+KMS_ROOT_TOKEN="$(jq -r '.root_token' "$KMS_INIT_FILE")"
+
+log "Unsealing $KMS_POD"
+kubectl exec -n "$NS" "$KMS_POD" -- vault operator unseal "$KMS_UNSEAL_KEY" >/dev/null
+is_unsealed "$KMS_POD" || fail "$KMS_POD is still sealed"
+
+log "Configuring transit engine, autounseal key and policy"
+kubectl exec -i -n "$NS" "$KMS_POD" -- sh -s <<EOF
+set -e
+export VAULT_TOKEN='$KMS_ROOT_TOKEN'
+vault secrets enable transit
+vault write -f transit/keys/autounseal
+printf '%s\n' 'path "transit/encrypt/autounseal" { capabilities = ["update"] }' 'path "transit/decrypt/autounseal" { capabilities = ["update"] }' | vault policy write autounseal -
+EOF
+
+log "Issuing autounseal token"
+AUTOUNSEAL_TOKEN="$(kubectl exec -i -n "$NS" "$KMS_POD" -- sh -s <<EOF
+export VAULT_TOKEN='$KMS_ROOT_TOKEN'
+vault token create -orphan -policy=autounseal -period=24h -field=token
+EOF
+)"
+[[ -n "$AUTOUNSEAL_TOKEN" ]] || fail "Empty autounseal token"
+
+log "Creating Secret $NS/vault-kms-token"
+kubectl create secret generic vault-kms-token -n "$NS" \
+  --from-file=token=<(printf '%s' "$AUTOUNSEAL_TOKEN") \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+
+log "Restarting $PRIMARY_POD so it picks up the token"
+kubectl delete pod -n "$NS" "$PRIMARY_POD" --ignore-not-found --wait=false >/dev/null
+sleep 3
+wait_for_pod_running "$PRIMARY_POD"
+wait_for_vault_api "$PRIMARY_POD"
+is_initialized "$PRIMARY_POD" && fail "$PRIMARY_POD is already initialized"
+
+log "Initializing $PRIMARY_POD"
+kubectl exec -n "$NS" "$PRIMARY_POD" -- vault operator init -recovery-shares=1 -recovery-threshold=1 -format=json > "$PRIMARY_INIT_FILE"
+
+log "Waiting for $PRIMARY_POD to auto-unseal"
+waited=0
+until is_unsealed "$PRIMARY_POD"; do
+  (( waited >= 60 )) && fail "$PRIMARY_POD did not auto-unseal in 60s"
+  sleep 3; waited=$((waited + 3))
+done
+
+kubectl exec -n "$NS" "$PRIMARY_POD" -- vault status | grep -E 'Seal Type|Initialized|Sealed'
+
+cat <<EOF
+
+Done. Secrets written (chmod 600, gitignored by *.vault-init.json):
+  $KMS_INIT_FILE      vault-kms unseal key + root token
+  $PRIMARY_INIT_FILE  primary recovery key + root token
+
+Move them to Keychain, then delete both files.
+EOF
