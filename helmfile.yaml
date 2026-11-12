@@ -1,0 +1,76 @@
+repositories:
+  - name: traefik
+    url: https://traefik.github.io/charts
+  - name: hashicorp
+    url: https://helm.releases.hashicorp.com
+  - name: cnpg
+    url: https://cloudnative-pg.github.io/charts
+  - name: prometheus-community
+    url: https://prometheus-community.github.io/helm-charts
+  - name: jetstack
+    url: https://charts.jetstack.io
+
+helmDefaults:
+  wait: true
+  timeout: 300
+  createNamespace: false
+
+releases:
+  - name: traefik
+    namespace: traefik
+    chart: traefik/traefik
+    version: 42.2.0
+    values:
+      - k8s/platform/traefik/values.yaml
+
+  - name: cert-manager
+    namespace: cert-manager
+    chart: jetstack/cert-manager
+    version: v1.21.3
+    values:
+      - k8s/platform/cert-manager/values.yaml
+
+  - name: plugin-barman-cloud
+    namespace: cnpg-system
+    chart: cnpg/plugin-barman-cloud
+    version: 0.8.1
+    disableValidationOnInstall: true
+    needs:
+      - cert-manager/cert-manager
+      - cnpg-system/cnpg
+    values:
+      - k8s/plugins/plugin-barman-cloud/values.yaml
+
+  - name: kube-prometheus-stack
+    namespace: monitoring
+    chart: prometheus-community/kube-prometheus-stack
+    version: 92.13.1
+    disableValidationOnInstall: true
+    values:
+      - k8s/platform/monitoring/kube-prometheus-stack/values.yaml
+
+  - name: cnpg
+    namespace: cnpg-system
+    chart: cnpg/cloudnative-pg
+    version: 0.29.1
+    values:
+      - k8s/platform/cloudnative-pg/values.yaml
+
+  - name: vault-kms
+    namespace: vault
+    chart: hashicorp/vault
+    version: 0.34.1
+    wait: false
+    values:
+      - k8s/platform/vault-kms/values.yaml
+
+  - name: vault
+    namespace: vault
+    chart: hashicorp/vault
+    version: 0.34.1
+    wait: false
+    serverSide: false
+    needs:
+      - vault/vault-kms
+    values:
+      - k8s/platform/vault/values.yaml

@@ -1,0 +1,18 @@
+ingressClass:
+  enabled: true
+  isDefaultClass: true
+metrics:
+  prometheus:
+    entryPoint: metrics
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+service:
+  type: LoadBalancer
+providers:
+  kubernetesIngress:
+    publishedService:
+      enabled: true
