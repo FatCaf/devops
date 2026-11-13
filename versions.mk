@@ -1,3 +1,6 @@
+APP_IMAGE ?= ghcr.io/fatcaf/tasks-api
+PLATFORMS ?= linux/amd64,linux/arm64
+
 K8S_VERSION     ?= v1.37.0
 MINIKUBE_DRIVER ?= docker
 MINIKUBE_CPUS   ?= 4
