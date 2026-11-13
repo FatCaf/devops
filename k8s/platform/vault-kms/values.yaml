@@ -2,6 +2,8 @@ injector:
   enabled: false
 
 server:
+  authDelegator:
+    enabled: false
   standalone:
     enabled: true
     config: |
