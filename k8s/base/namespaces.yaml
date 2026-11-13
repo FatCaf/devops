@@ -81,3 +81,10 @@ metadata:
   name: arc-runners
   labels:
     app.kubernetes.io/part-of: devops-practice
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vault-secrets-operator-system
+  labels:
+    app.kubernetes.io/part-of: devops-practice

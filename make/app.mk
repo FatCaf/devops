@@ -1,7 +1,5 @@
-.PHONY: app-pull-secret
+.PHONY: app-vso-apply
 
-app-pull-secret: ## Create ghcr-pull secret in application (needs GHCR_PULL_TOKEN)
-	@test -n "$$GHCR_PULL_TOKEN" || { echo "FAIL: export GHCR_PULL_TOKEN (classic PAT, read:packages only)"; exit 2; }
-	@kubectl create secret docker-registry ghcr-pull -n application \
-		--docker-server=ghcr.io --docker-username=fatcaf --docker-password="$$GHCR_PULL_TOKEN" \
-		--dry-run=client -o yaml | kubectl apply -f -
+app-vso-apply: ## Apply VaultAuth and VaultStaticSecret for tasks-api
+	kubectl apply -k k8s/apps/tasks-api/vso
+	kubectl wait --for=jsonpath='{.type}'=kubernetes.io/dockerconfigjson secret/ghcr-pull -n application --timeout=60s

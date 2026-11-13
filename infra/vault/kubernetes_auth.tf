@@ -17,3 +17,13 @@ resource "vault_kubernetes_auth_backend_role" "tasks_api" {
   token_ttl                        = 3600
   token_max_ttl                    = 86400
 }
+
+resource "vault_kubernetes_auth_backend_role" "vso_application" {
+  backend                          = vault_auth_backend.kubernetes.path
+  role_name                        = "vso-application"
+  bound_service_account_names      = ["tasks-api-vso"]
+  bound_service_account_namespaces = ["application"]
+  audience                         = "vault"
+  token_policies                   = [vault_policy.vso_application.name]
+  token_ttl                        = 600
+}

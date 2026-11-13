@@ -1,0 +1,25 @@
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: ghcr-pull
+  namespace: application
+spec:
+  vaultAuthRef: vso-application
+  type: kv-v2
+  mount: secret
+  path: ghcr/pull
+  refreshAfter: 1h
+  destination:
+    name: ghcr-pull
+    create: true
+    type: kubernetes.io/dockerconfigjson
+    transformation:
+      excludeRaw: true
+      excludes:
+        - .*
+      templates:
+        .dockerconfigjson:
+          text: |-
+            {{- $user := get .Secrets "username" -}}
+            {{- $token := get .Secrets "token" -}}
+            {"auths":{"ghcr.io":{"username":"{{ $user }}","password":"{{ $token }}","auth":"{{ printf "%s:%s" $user $token | b64enc }}"}}}

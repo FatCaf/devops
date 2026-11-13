@@ -78,6 +78,15 @@ releases:
     values:
       - k8s/platform/vault/values.yaml
 
+  - name: vault-secrets-operator
+    namespace: vault-secrets-operator-system
+    chart: hashicorp/vault-secrets-operator
+    version: 1.6.2
+    needs:
+      - vault/vault
+    values:
+      - k8s/platform/vault-secrets-operator/values.yaml
+
   - name: arc-controller
     namespace: arc-systems
     chart: actions-runner-controller/gha-runner-scale-set-controller
@@ -91,7 +100,6 @@ releases:
     version: 0.15.1
     needs:
       - arc-systems/arc-controller
-      # Activated in section 3.8 when vault-secrets-operator release is added:
-      # - vault-secrets-operator-system/vault-secrets-operator
+      - vault-secrets-operator-system/vault-secrets-operator
     values:
       - k8s/platform/arc/runners-values.yaml

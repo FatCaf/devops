@@ -1,0 +1,13 @@
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: vso-application
+  namespace: application
+spec:
+  method: kubernetes
+  mount: kubernetes
+  kubernetes:
+    role: vso-application
+    serviceAccount: tasks-api-vso
+    audiences:
+      - vault
