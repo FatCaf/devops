@@ -9,6 +9,7 @@ resources:
   - prometheusrule.yaml
   - objectstorage.yaml
   - schedulebackup.yaml
+  - roles.yaml
 
 configMapGenerator:
   - name: cnpg-grafana-dashboard

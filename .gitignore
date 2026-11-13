@@ -35,3 +35,8 @@ __pycache__/
 docs/stage-*.md
 docs/interview-practice-*.md
 odd/
+
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan

@@ -1,0 +1,16 @@
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: arc-github-app
+  namespace: arc-runners
+spec:
+  vaultAuthRef: vso-arc
+  type: kv-v2
+  mount: secret
+  path: arc/github-app
+  refreshAfter: 1h
+  destination:
+    name: arc-github-app
+    create: true
+    transformation:
+      excludeRaw: true

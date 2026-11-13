@@ -9,6 +9,9 @@ repositories:
     url: https://prometheus-community.github.io/helm-charts
   - name: jetstack
     url: https://charts.jetstack.io
+  - name: actions-runner-controller
+    url: ghcr.io/actions/actions-runner-controller-charts
+    oci: true
 
 helmDefaults:
   wait: true
@@ -74,3 +77,21 @@ releases:
       - vault/vault-kms
     values:
       - k8s/platform/vault/values.yaml
+
+  - name: arc-controller
+    namespace: arc-systems
+    chart: actions-runner-controller/gha-runner-scale-set-controller
+    version: 0.15.1
+    values:
+      - k8s/platform/arc/controller-values.yaml
+
+  - name: arc-devops
+    namespace: arc-runners
+    chart: actions-runner-controller/gha-runner-scale-set
+    version: 0.15.1
+    needs:
+      - arc-systems/arc-controller
+      # Activated in section 3.8 when vault-secrets-operator release is added:
+      # - vault-secrets-operator-system/vault-secrets-operator
+    values:
+      - k8s/platform/arc/runners-values.yaml

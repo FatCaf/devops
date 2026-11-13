@@ -1,4 +1,4 @@
-.PHONY: db-apply db-status db-psql db-backup db-backups db-wal db-wal-switch db-now db-restore-drill db-restore-status db-restore-psql db-restore-clean
+.PHONY: db-apply db-grants db-status db-psql db-backup db-backups db-wal db-wal-switch db-now db-restore-drill db-restore-status db-restore-psql db-restore-clean
 
 BARMAN_PLUGIN := barman-cloud.cloudnative-pg.io
 CLEAN_TARGET_TIME = $(shell printf '%s' '$(TARGET_TIME)' | tr -d '\r\n ')
@@ -6,6 +6,11 @@ CLEAN_TARGET_TIME = $(shell printf '%s' '$(TARGET_TIME)' | tr -d '\r\n ')
 db-apply: ## Starts database
 	kubectl apply --server-side -k k8s/platform/postgres
 	kubectl wait --for=condition=Ready cluster/pg -n database --timeout=600s
+
+db-grants: ## Apply idempotent object grants and membership options for tasks_rw and vault
+	@kubectl exec -i -n database \
+		"$$(kubectl get pod -n database -l cnpg.io/cluster=pg,cnpg.io/instanceRole=primary -o name)" \
+		-c postgres -- psql -v ON_ERROR_STOP=1 -d tasks_db < k8s/platform/postgres/sql/tasks_rw.sql
 
 db-status: ## Check database status
 	kubectl cnpg status pg -n database

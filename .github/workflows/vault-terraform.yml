@@ -1,0 +1,124 @@
+name: vault-terraform
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - infra/vault/**
+      - .github/workflows/vault-terraform.yml
+  push:
+    branches:
+      - main
+    paths:
+      - infra/vault/**
+      - .github/workflows/vault-terraform.yml
+
+permissions:
+  contents: read
+
+env:
+  VAULT_ADDR: http://vault.vault.svc.cluster.local:8200
+  AWS_ENDPOINT_URL_S3: http://rustfs.backup.svc.cluster.local:9000
+  AWS_REGION: us-east-1
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  plan:
+    if: github.event_name == 'pull_request'
+    runs-on: arc-devops
+    timeout-minutes: 15
+    concurrency:
+      group: vault-terraform-plan-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    defaults:
+      run:
+        working-directory: infra/vault
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: versions
+        working-directory: .
+        run: echo "terraform=$(sed -n 's/^TERRAFORM_VERSION *?= *//p' versions.mk)" >> "$GITHUB_OUTPUT"
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: ${{ steps.versions.outputs.terraform }}
+          terraform_wrapper: false
+      - uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc
+        with:
+          url: ${{ env.VAULT_ADDR }}
+          method: jwt
+          path: jwt-github
+          role: terraform-plan
+          jwtGithubAudience: vault
+          exportToken: true
+          secrets: |
+            secret/data/ci/terraform-state access_key_id | AWS_ACCESS_KEY_ID ;
+            secret/data/ci/terraform-state secret_access_key | AWS_SECRET_ACCESS_KEY
+      - run: terraform fmt -check -diff
+      - run: terraform init
+      - run: terraform validate
+      - run: terraform plan -out=tfplan -lock-timeout=5m
+      - run: terraform show -no-color tfplan > plan.txt
+      - name: Comment plan on pull request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          {
+            printf '### `infra/vault` plan for %s\n\n~~~\n' "$HEAD_SHA"
+            head -c 60000 plan.txt
+            printf '\n~~~\n'
+          } > comment.md
+          jq -Rs '{body: .}' comment.md \
+            | curl -sSf -X POST \
+                -H "Authorization: Bearer $GITHUB_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+                -d @- >/dev/null
+
+  apply:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: arc-devops
+    timeout-minutes: 20
+    concurrency:
+      group: vault-terraform-apply
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: infra/vault
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: versions
+        working-directory: .
+        run: echo "terraform=$(sed -n 's/^TERRAFORM_VERSION *?= *//p' versions.mk)" >> "$GITHUB_OUTPUT"
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: ${{ steps.versions.outputs.terraform }}
+          terraform_wrapper: false
+      - uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc
+        with:
+          url: ${{ env.VAULT_ADDR }}
+          method: jwt
+          path: jwt-github
+          role: terraform-apply
+          jwtGithubAudience: vault
+          exportToken: true
+          secrets: |
+            secret/data/ci/terraform-state access_key_id | AWS_ACCESS_KEY_ID ;
+            secret/data/ci/terraform-state secret_access_key | AWS_SECRET_ACCESS_KEY
+      - run: terraform init
+      - run: terraform plan -out=tfplan -lock-timeout=5m
+      - run: terraform apply -lock-timeout=5m tfplan

@@ -1,0 +1,13 @@
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: vso-arc
+  namespace: arc-runners
+spec:
+  method: kubernetes
+  mount: kubernetes
+  kubernetes:
+    role: vso-arc
+    serviceAccount: arc-vso
+    audiences:
+      - vault

@@ -67,3 +67,17 @@ metadata:
   name: cnpg-system
   labels:
     app.kubernetes.io/part-of: devops-practice
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: arc-systems
+  labels:
+    app.kubernetes.io/part-of: devops-practice
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: arc-runners
+  labels:
+    app.kubernetes.io/part-of: devops-practice

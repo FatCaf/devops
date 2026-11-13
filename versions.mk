@@ -1,3 +1,6 @@
+TERRAFORM_VERSION   ?= 1.17.1
+VAULT_VERSION       ?= 5.13.0
+
 APP_IMAGE ?= ghcr.io/fatcaf/tasks-api
 PLATFORMS ?= linux/amd64,linux/arm64
 

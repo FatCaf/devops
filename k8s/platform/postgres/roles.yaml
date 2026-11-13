@@ -1,0 +1,25 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: pg-tasks-rw
+  namespace: database
+spec:
+  cluster:
+    name: pg
+  name: tasks_rw
+  login: false
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: pg-vault
+  namespace: database
+spec:
+  cluster:
+    name: pg
+  name: vault
+  login: true
+  createrole: true
+  connectionLimit: 5
+  inRoles:
+    - tasks_rw
