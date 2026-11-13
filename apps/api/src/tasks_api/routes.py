@@ -1,0 +1,81 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
+from fastapi.responses import JSONResponse
+
+from tasks_api.models import HealthStatus, Task, TaskCreate
+from tasks_api.repository import ReadinessProbe, ReadSource, TaskRepository
+
+POSTGRES_BIGINT_MAX = 2**63 - 1
+
+TaskId = Annotated[int, Path(ge=1, le=POSTGRES_BIGINT_MAX)]
+ReadFromPrimary = Annotated[
+    bool, Query(description="Read from the primary for read-your-writes consistency")
+]
+
+router = APIRouter()
+
+
+def get_repository(request: Request) -> TaskRepository:
+    return request.app.state.repository
+
+
+def get_readiness_probe(request: Request) -> ReadinessProbe:
+    return request.app.state.readiness
+
+
+Repository = Annotated[TaskRepository, Depends(get_repository)]
+Readiness = Annotated[ReadinessProbe, Depends(get_readiness_probe)]
+
+
+def read_source(primary: bool) -> ReadSource:
+    return ReadSource.PRIMARY if primary else ReadSource.REPLICA
+
+
+@router.get("/healthz", response_model=HealthStatus, tags=["probes"])
+async def liveness() -> HealthStatus:
+    return HealthStatus(status="ok")
+
+
+@router.get("/readyz", response_model=HealthStatus, tags=["probes"])
+async def readiness(probe: Readiness) -> HealthStatus | JSONResponse:
+    if await probe.is_ready():
+        return HealthStatus(status="ready")
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content=HealthStatus(status="unavailable").model_dump(),
+    )
+
+
+@router.get("/tasks", response_model=list[Task], tags=["tasks"])
+async def list_tasks(
+    repository: Repository,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    primary: ReadFromPrimary = False,
+) -> list[Task]:
+    return await repository.list_tasks(limit=limit, offset=offset, source=read_source(primary))
+
+
+@router.get("/tasks/{task_id}", response_model=Task, tags=["tasks"])
+async def get_task(
+    task_id: TaskId, repository: Repository, primary: ReadFromPrimary = False
+) -> Task:
+    task = await repository.get_task(task_id, source=read_source(primary))
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="task not found")
+    return task
+
+
+@router.post("/tasks", response_model=Task, status_code=status.HTTP_201_CREATED, tags=["tasks"])
+async def create_task(payload: TaskCreate, repository: Repository, response: Response) -> Task:
+    task = await repository.create_task(payload.title)
+    response.headers["Location"] = f"/tasks/{task.id}"
+    return task
+
+
+@router.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["tasks"])
+async def delete_task(task_id: TaskId, repository: Repository) -> Response:
+    if not await repository.delete_task(task_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="task not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

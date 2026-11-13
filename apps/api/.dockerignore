@@ -1,0 +1,32 @@
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments (uv creates .venv in the image)
+.venv/
+venv/
+ENV/
+env/
+
+# Testing
+tests/
+*.pytest_cache/
+.coverage
+htmlcov/
+
+# Documentation
+*.md
+!README.md
+
+# Git
+.git/
+.gitignore
+
+# Python version file
+.python-version
+
+# Docker
+../Dockerfile
+.dockerignore

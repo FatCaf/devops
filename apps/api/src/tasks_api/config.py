@@ -1,0 +1,126 @@
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+
+class ConfigError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Credential:
+    env_name: str
+    value: str | None
+    file_path: Path | None
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str], env_name: str) -> "Credential":
+        file_value = env.get(f"{env_name}_FILE")
+        return cls(
+            env_name=env_name,
+            value=env.get(env_name) or None,
+            file_path=Path(file_value) if file_value else None,
+        )
+
+    def resolve(self) -> str:
+        if self.file_path is not None:
+            return self._read_file(self.file_path)
+        if self.value:
+            return self.value
+        raise ConfigError(f"{self.env_name} or {self.env_name}_FILE must be set")
+
+    def _read_file(self, path: Path) -> str:
+        try:
+            content = path.read_text(encoding="utf-8").strip()
+        except OSError as error:
+            raise ConfigError(f"cannot read {self.env_name}_FILE at {path}") from error
+        if not content:
+            raise ConfigError(f"{self.env_name}_FILE at {path} is empty")
+        return content
+
+
+@dataclass(frozen=True)
+class PoolSettings:
+    min_size: int
+    max_size: int
+    acquire_timeout: float
+    max_idle: float
+    max_lifetime: float
+    reconnect_timeout: float
+
+
+@dataclass(frozen=True)
+class DatabaseSettings:
+    rw_host: str
+    ro_host: str
+    port: int
+    name: str
+    user: Credential
+    password: Credential
+    sslmode: str
+    sslrootcert: str | None
+    connect_timeout: int
+    ready_timeout: float
+    application_name: str
+    pool: PoolSettings
+
+
+def _required(env: Mapping[str, str], name: str) -> str:
+    value = env.get(name, "").strip()
+    if not value:
+        raise ConfigError(f"{name} must be set")
+    return value
+
+
+def _number[T: (int, float)](env: Mapping[str, str], name: str, default: T, kind: type[T]) -> T:
+    raw = env.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        parsed = kind(raw)
+    except ValueError as error:
+        raise ConfigError(f"{name} must be a {kind.__name__}, got {raw!r}") from error
+    if parsed < 0:
+        raise ConfigError(f"{name} must not be negative")
+    return parsed
+
+
+def load_pool_settings(env: Mapping[str, str]) -> PoolSettings:
+    min_size = _number(env, "DB_POOL_MIN_SIZE", 1, int)
+    max_size = _number(env, "DB_POOL_MAX_SIZE", 5, int)
+    if max_size < max(min_size, 1):
+        raise ConfigError("DB_POOL_MAX_SIZE must be >= DB_POOL_MIN_SIZE and >= 1")
+    return PoolSettings(
+        min_size=min_size,
+        max_size=max_size,
+        acquire_timeout=_number(env, "DB_POOL_TIMEOUT", 3.0, float),
+        max_idle=_number(env, "DB_POOL_MAX_IDLE", 300.0, float),
+        max_lifetime=_number(env, "DB_POOL_MAX_LIFETIME", 1800.0, float),
+        reconnect_timeout=_number(env, "DB_POOL_RECONNECT_TIMEOUT", 300.0, float),
+    )
+
+
+def load_database_settings(env: Mapping[str, str]) -> DatabaseSettings:
+    rw_host = _required(env, "DB_RW_HOST")
+    user = Credential.from_env(env, "DB_USER")
+    password = Credential.from_env(env, "DB_PASSWORD")
+    user.resolve()
+    password.resolve()
+    return DatabaseSettings(
+        rw_host=rw_host,
+        ro_host=env.get("DB_RO_HOST", "").strip() or rw_host,
+        port=_number(env, "DB_PORT", 5432, int),
+        name=_required(env, "DB_NAME"),
+        user=user,
+        password=password,
+        sslmode=env.get("DB_SSLMODE", "").strip() or "prefer",
+        sslrootcert=env.get("DB_SSLROOTCERT", "").strip() or None,
+        connect_timeout=_number(env, "DB_CONNECT_TIMEOUT", 3, int),
+        ready_timeout=_number(env, "DB_READY_TIMEOUT", 2.0, float),
+        application_name=env.get("DB_APPLICATION_NAME", "").strip() or "tasks-api",
+        pool=load_pool_settings(env),
+    )
+
+
+def load_log_level(env: Mapping[str, str]) -> str:
+    return env.get("LOG_LEVEL", "").strip().upper() or "INFO"

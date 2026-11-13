@@ -26,6 +26,12 @@ secrets/
 *.tgz
 .helmfile/
 
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
 docs/stage-*.md
 docs/interview-practice-*.md
 odd/

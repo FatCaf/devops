@@ -1,0 +1,49 @@
+[project]
+name = "tasks-api"
+version = "0.1.0"
+description = "Tasks REST API over CloudNativePG"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi==0.162.5",
+    "prometheus-client==0.26.0",
+    "psycopg-pool==3.3.3",
+    "psycopg[binary]==3.3.9",
+    "uvicorn==0.54.0",
+]
+
+[project.scripts]
+tasks-api = "tasks_api.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.11.13,<0.12"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx==0.28.1",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "ruff==0.17.5",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["integration: needs a reachable PostgreSQL (DB_RW_HOST, DB_NAME, DB_USER, DB_PASSWORD)"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "S", "ASYNC", "SIM", "RUF", "PT", "N", "C4", "RET"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.ruff.format]
+quote-style = "double"
