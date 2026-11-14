@@ -6,7 +6,8 @@ cluster-up: ## Create the minikube cluster
 		--cpus=$(MINIKUBE_CPUS) \
 		--memory=$(MINIKUBE_MEMORY) \
 		--disk-size=$(MINIKUBE_DISK) \
-		--kubernetes-version=$(K8S_VERSION)
+		--kubernetes-version=$(K8S_VERSION) \
+		--cni=$(MINIKUBE_CNI)
 	kubectl wait --for=condition=Ready nodes --all --timeout=300s
 
 cluster-down: ## Delete the whole cluster

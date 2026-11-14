@@ -30,18 +30,15 @@ spec:
         vault.hashicorp.com/agent-run-as-user: "10001"
         vault.hashicorp.com/agent-run-as-group: "10001"
         vault.hashicorp.com/agent-service-account-token-volume-name: {{ .Values.vault.agentServiceAccountTokenVolumeName | quote }}
-        vault.hashicorp.com/agent-inject-secret-db-username: {{ .Values.vault.credsPath | quote }}
-        vault.hashicorp.com/agent-inject-template-db-username: |
+        vault.hashicorp.com/agent-inject-secret-database: {{ .Values.vault.credsPath | quote }}
+        vault.hashicorp.com/agent-inject-template-database: |
           {{`{{- with secret "`}}{{ .Values.vault.credsPath }}{{`" -}}`}}
           {{`{{ .Data.username }}`}}
-          {{`{{- end -}}`}}
-        vault.hashicorp.com/agent-inject-perms-db-username: "0400"
-        vault.hashicorp.com/agent-inject-secret-db-password: {{ .Values.vault.credsPath | quote }}
-        vault.hashicorp.com/agent-inject-template-db-password: |
-          {{`{{- with secret "`}}{{ .Values.vault.credsPath }}{{`" -}}`}}
           {{`{{ .Data.password }}`}}
           {{`{{- end -}}`}}
-        vault.hashicorp.com/agent-inject-perms-db-password: "0400"
+        vault.hashicorp.com/agent-inject-perms-database: "0400"
+        vault.hashicorp.com/agent-inject-command-database: |
+          sh -c 'head -n 1 /vault/secrets/database > /vault/secrets/db-username && sed -n "2p" /vault/secrets/database > /vault/secrets/db-password && chmod 0400 /vault/secrets/db-*'
         vault.hashicorp.com/agent-requests-cpu: {{ .Values.vault.agentResources.requests.cpu | quote }}
         vault.hashicorp.com/agent-requests-mem: {{ .Values.vault.agentResources.requests.memory | quote }}
         vault.hashicorp.com/agent-limits-cpu: ""
