@@ -1,0 +1,129 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tasks-api.fullname" . }}
+  labels:
+    {{- include "tasks-api.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "tasks-api.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "tasks-api.selectorLabels" . | nindent 8 }}
+      annotations:
+        {{- if .Values.vault.enabled }}
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: {{ .Values.vault.role | quote }}
+        vault.hashicorp.com/agent-pre-populate: "true"
+        vault.hashicorp.com/agent-init-first: "true"
+        vault.hashicorp.com/agent-run-as-same-user: "true"
+        vault.hashicorp.com/agent-service-account-token-volume-name: {{ .Values.vault.agentServiceAccountTokenVolumeName | quote }}
+        vault.hashicorp.com/agent-inject-secret-db-username: {{ .Values.vault.credsPath | quote }}
+        vault.hashicorp.com/agent-inject-template-db-username: |
+          {{`{{- with secret "`}}{{ .Values.vault.credsPath }}{{`" -}}`}}
+          {{`{{ .Data.username }}`}}
+          {{`{{- end -}}`}}
+        vault.hashicorp.com/agent-inject-perms-db-username: "0400"
+        vault.hashicorp.com/agent-inject-secret-db-password: {{ .Values.vault.credsPath | quote }}
+        vault.hashicorp.com/agent-inject-template-db-password: |
+          {{`{{- with secret "`}}{{ .Values.vault.credsPath }}{{`" -}}`}}
+          {{`{{ .Data.password }}`}}
+          {{`{{- end -}}`}}
+        vault.hashicorp.com/agent-inject-perms-db-password: "0400"
+        vault.hashicorp.com/agent-requests-cpu: {{ .Values.vault.agentResources.requests.cpu | quote }}
+        vault.hashicorp.com/agent-requests-mem: {{ .Values.vault.agentResources.requests.memory | quote }}
+        vault.hashicorp.com/agent-limits-cpu: ""
+        vault.hashicorp.com/agent-limits-mem: {{ .Values.vault.agentResources.limits.memory | quote }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tasks-api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: DB_RW_HOST
+              value: {{ .Values.database.rwHost | quote }}
+            - name: DB_RO_HOST
+              value: {{ .Values.database.roHost | quote }}
+            - name: DB_PORT
+              value: {{ .Values.database.port | quote }}
+            - name: DB_NAME
+              value: {{ .Values.database.name | quote }}
+            - name: DB_USER_FILE
+              value: "/vault/secrets/db-username"
+            - name: DB_PASSWORD_FILE
+              value: "/vault/secrets/db-password"
+            - name: DB_POOL_MAX_LIFETIME
+              value: {{ .Values.database.poolMaxLifetime | quote }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 15
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        {{- if .Values.vault.enabled }}
+        - name: {{ .Values.vault.agentServiceAccountTokenVolumeName }}
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: vault
+                  expirationSeconds: 600
+        {{- end }}

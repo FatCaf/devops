@@ -1,0 +1,6 @@
+apiVersion: v2
+name: tasks-api
+description: Helm chart for Tasks API with Vault dynamic DB secrets
+type: application
+version: 0.1.0
+appVersion: "f1b1a6b"

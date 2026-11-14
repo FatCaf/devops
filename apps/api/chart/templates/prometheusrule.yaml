@@ -1,0 +1,36 @@
+{{- if .Values.prometheusRule.enabled -}}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "tasks-api.fullname" . }}
+  labels:
+    {{- include "tasks-api.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: tasks-api
+      rules:
+        - alert: TasksApiHigh5xxRate
+          expr: sum(rate(http_requests_total{namespace="{{ .Release.Namespace }}", status=~"5.."}[5m])) / sum(rate(http_requests_total{namespace="{{ .Release.Namespace }}"}[5m])) > 0.05
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High 5xx error rate on tasks-api"
+            description: "5xx error rate is above 5% over 5m (current: {{ "{{" }} $value {{ "}}" }})"
+        - alert: TasksApiNoReadyReplicas
+          expr: kube_deployment_status_replicas_available{namespace="{{ .Release.Namespace }}", deployment="{{ include "tasks-api.fullname" . }}"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "No ready replicas for tasks-api"
+            description: "tasks-api deployment has 0 available replicas"
+        - alert: TasksApiTargetDown
+          expr: up{namespace="{{ .Release.Namespace }}", job="{{ include "tasks-api.fullname" . }}"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "tasks-api target is down"
+            description: "Prometheus cannot scrape tasks-api"
+{{- end }}
