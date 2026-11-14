@@ -10,6 +10,7 @@ resources:
   - objectstorage.yaml
   - schedulebackup.yaml
   - roles.yaml
+  - networkpolicy.yaml
 
 configMapGenerator:
   - name: cnpg-grafana-dashboard

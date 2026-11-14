@@ -91,6 +91,7 @@ releases:
     namespace: vault-secrets-operator-system
     chart: hashicorp/vault-secrets-operator
     version: 1.6.2
+    wait: false
     disableValidationOnInstall: true
     needs:
       - vault/vault
@@ -109,6 +110,7 @@ releases:
     namespace: arc-runners
     chart: actions-runner-controller/gha-runner-scale-set
     version: 0.15.1
+    wait: false
     disableValidationOnInstall: true
     needs:
       - arc-systems/arc-controller

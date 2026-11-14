@@ -1,0 +1,225 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: vault
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vault-server-netpol
+  namespace: vault
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: vault
+      component: server
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # 1. Tasks API pods (Vault Agent injects dynamic database creds)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: application
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tasks-api
+      ports:
+        - protocol: TCP
+          port: 8200
+    # 2. Vault Secrets Operator (syncs pull secrets and app secrets from KV)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: vault-secrets-operator-system
+      ports:
+        - protocol: TCP
+          port: 8200
+    # 3. Actions Runner Controller (ARC) self-hosted runners (JWT login & Terraform)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: arc-runners
+      ports:
+        - protocol: TCP
+          port: 8200
+    # 4. Vault Agent Injector and local probes within vault namespace
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 8200
+    # 5. Node traffic for kubectl port-forward and local bootstrap scripts
+    - from:
+        - ipBlock:
+            cidr: 192.168.49.0/24
+      ports:
+        - protocol: TCP
+          port: 8200
+  egress:
+    # 1. PostgreSQL database (dynamic database engine)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgresql
+      ports:
+        - protocol: TCP
+          port: 5432
+    # 2. Vault KMS (Transit auto-unseal)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: vault-kms
+              component: server
+      ports:
+        - protocol: TCP
+          port: 8200
+    # 3. Kubernetes API server (TokenReview validation for Kube auth)
+    - to:
+        - ipBlock:
+            cidr: 192.168.49.0/24
+      ports:
+        - protocol: TCP
+          port: 8443
+    - to:
+        - ipBlock:
+            cidr: 10.96.0.1/32
+      ports:
+        - protocol: TCP
+          port: 443
+    # 4. Internet HTTPS (OIDC discovery & JWKS token.actions.githubusercontent.com)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+    # 5. DNS resolution
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vault-kms-netpol
+  namespace: vault
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: vault-kms
+      component: server
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # 1. Primary Vault (vault-0) for transit seal/unseal operations
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: vault
+              component: server
+      ports:
+        - protocol: TCP
+          port: 8200
+    # 2. Node traffic for kubectl exec/port-forward unseal
+    - from:
+        - ipBlock:
+            cidr: 192.168.49.0/24
+      ports:
+        - protocol: TCP
+          port: 8200
+  egress:
+    # 1. DNS resolution
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vault-injector-netpol
+  namespace: vault
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vault-agent-injector
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # 1. Mutating admission webhook requests from kube-apiserver
+    - from:
+        - ipBlock:
+            cidr: 192.168.49.0/24
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - ipBlock:
+            cidr: 10.96.0.1/32
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # 1. Vault primary server status checks
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: vault
+              component: server
+      ports:
+        - protocol: TCP
+          port: 8200
+    # 2. Kubernetes API server
+    - to:
+        - ipBlock:
+            cidr: 192.168.49.0/24
+      ports:
+        - protocol: TCP
+          port: 8443
+    - to:
+        - ipBlock:
+            cidr: 10.96.0.1/32
+      ports:
+        - protocol: TCP
+          port: 443
+    # 3. DNS resolution
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

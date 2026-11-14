@@ -38,7 +38,7 @@ spec:
           {{`{{- end -}}`}}
         vault.hashicorp.com/agent-inject-perms-database: "0400"
         vault.hashicorp.com/agent-inject-command-database: |
-          sh -c 'head -n 1 /vault/secrets/database > /vault/secrets/db-username && sed -n "2p" /vault/secrets/database > /vault/secrets/db-password && chmod 0400 /vault/secrets/db-*'
+          sh -c 'head -n 1 /vault/secrets/database > /vault/secrets/db-username.tmp && mv -f /vault/secrets/db-username.tmp /vault/secrets/db-username && sed -n "2p" /vault/secrets/database > /vault/secrets/db-password.tmp && mv -f /vault/secrets/db-password.tmp /vault/secrets/db-password'
         vault.hashicorp.com/agent-requests-cpu: {{ .Values.vault.agentResources.requests.cpu | quote }}
         vault.hashicorp.com/agent-requests-mem: {{ .Values.vault.agentResources.requests.memory | quote }}
         vault.hashicorp.com/agent-limits-cpu: ""

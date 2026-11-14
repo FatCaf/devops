@@ -1,9 +1,12 @@
-.PHONY: vault-status vault-kms-unseal vault-ui vault-bootstrap vault-admin-login vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
+.PHONY: vault-apply vault-status vault-kms-unseal vault-ui vault-bootstrap vault-admin-login vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
 
 VAULT_TF_DIR ?= infra/vault-bootstrap
 VAULT_USER ?= $(USER)
 TUNNELS := ./scripts/with-vault-tunnels.sh
 LOCAL_TF_ENV := VAULT_ADDR=http://127.0.0.1:18200 AWS_ENDPOINT_URL_S3=http://127.0.0.1:19000
+
+vault-apply: ## Apply Vault network policies
+	kubectl apply -f k8s/platform/vault/networkpolicy.yaml
 
 vault-status: ## Show status of both Vaults
 	-kubectl exec -n vault vault-kms-0 -- vault status

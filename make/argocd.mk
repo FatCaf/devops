@@ -1,4 +1,4 @@
-.PHONY: argocd-ui argocd-password argocd-status argocd-sync
+.PHONY: argocd-ui argocd-password argocd-status argocd-sync argocd-apply
 
 argocd-ui: ## Open ArgoCD UI via port-forward (http://localhost:8080)
 	kubectl port-forward svc/argocd-server -n argocd 8080:443
@@ -11,3 +11,9 @@ argocd-status: ## Show status of ArgoCD applications
 
 argocd-sync: ## Trigger hard refresh and sync for tasks-api in ArgoCD
 	kubectl annotate application tasks-api -n argocd argocd.argoproj.io/refresh=hard --overwrite
+
+argocd-apply: ## Apply ArgoCD VSO auth, repo secret sync, and Application manifests
+	kubectl apply -f k8s/platform/argocd/vaultauth.yaml
+	kubectl apply -f k8s/platform/argocd/vss-repo.yaml
+	kubectl apply -k k8s/apps/tasks-api/vso
+	kubectl apply -f k8s/apps/tasks-api/argocd-app.yaml
