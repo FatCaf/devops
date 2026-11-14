@@ -82,6 +82,7 @@ releases:
     namespace: vault-secrets-operator-system
     chart: hashicorp/vault-secrets-operator
     version: 1.6.2
+    disableValidationOnInstall: true
     needs:
       - vault/vault
     values:
@@ -91,6 +92,7 @@ releases:
     namespace: arc-systems
     chart: actions-runner-controller/gha-runner-scale-set-controller
     version: 0.15.1
+    disableValidationOnInstall: true
     values:
       - k8s/platform/arc/controller-values.yaml
 
@@ -98,6 +100,7 @@ releases:
     namespace: arc-runners
     chart: actions-runner-controller/gha-runner-scale-set
     version: 0.15.1
+    disableValidationOnInstall: true
     needs:
       - arc-systems/arc-controller
       - vault-secrets-operator-system/vault-secrets-operator
