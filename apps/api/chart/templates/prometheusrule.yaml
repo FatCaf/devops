@@ -7,7 +7,7 @@ metadata:
     {{- include "tasks-api.labels" . | nindent 4 }}
 spec:
   groups:
-    - name: tasks-api
+    - name: {{ include "tasks-api.fullname" . }}
       rules:
         - alert: TasksApiHigh5xxRate
           expr: sum(rate(http_requests_total{namespace="{{ .Release.Namespace }}", status=~"5.."}[5m])) / sum(rate(http_requests_total{namespace="{{ .Release.Namespace }}"}[5m])) > 0.05
@@ -16,7 +16,7 @@ spec:
             severity: warning
           annotations:
             summary: "High 5xx error rate on tasks-api"
-            description: "5xx error rate is above 5% over 5m (current: {{ "{{" }} $value {{ "}}" }})"
+            description: "5xx error rate is above 5% over 5m (current: {{ `{{ $value }}` }})"
         - alert: TasksApiNoReadyReplicas
           expr: kube_deployment_status_replicas_available{namespace="{{ .Release.Namespace }}", deployment="{{ include "tasks-api.fullname" . }}"} == 0
           for: 2m

@@ -1,4 +1,13 @@
-.PHONY: argocd-ui
+.PHONY: argocd-ui argocd-password argocd-status argocd-sync
 
-argocd-ui: ## Open argocd ui
+argocd-ui: ## Open ArgoCD UI via port-forward (http://localhost:8080)
 	kubectl port-forward svc/argocd-server -n argocd 8080:443
+
+argocd-password: ## Print initial admin password for ArgoCD
+	@kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d; echo
+
+argocd-status: ## Show status of ArgoCD applications
+	kubectl get applications -n argocd
+
+argocd-sync: ## Trigger hard refresh and sync for tasks-api in ArgoCD
+	kubectl annotate application tasks-api -n argocd argocd.argoproj.io/refresh=hard --overwrite

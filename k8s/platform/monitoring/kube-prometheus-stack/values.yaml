@@ -2,6 +2,9 @@ prometheus:
   prometheusSpec:
     podMonitorSelectorNilUsesHelmValues: false
     podMonitorSelector: {}
+    serviceMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelector: {}
+    serviceMonitorNamespaceSelector: {}
     ruleSelectorNilUsesHelmValues: false
     ruleSelector: {}
     ruleNamespaceSelector: {}
