@@ -1,0 +1,16 @@
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: repo-devops
+  namespace: argocd
+spec:
+  vaultAuthRef: vso-argocd
+  type: kv-v2
+  mount: secret
+  path: argocd/repo-devops
+  refreshAfter: 1h
+  destination:
+    name: repo-devops
+    create: true
+    labels:
+      argocd.argoproj.io/secret-type: repository

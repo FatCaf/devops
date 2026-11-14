@@ -36,6 +36,13 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
+  name: argocd
+  labels:
+    app.kubernetes.io/part-of: devops-practice
+---
+apiVersion: v1
+kind: Namespace
+metadata:
   name: traefik
   labels:
     app.kubernetes.io/part-of: devops-practice
