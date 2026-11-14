@@ -52,7 +52,9 @@ jobs:
           terraform_wrapper: false
       - name: Debug OIDC Token Claims
         run: |
-          token=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=vault" | jq -r '.value')
+          token=$(curl -sS \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=vault" | jq -r '.value')
           echo "OIDC Claims payload:"
           echo "$token" | jq -R 'split(".") | .[1] | @base64d | fromjson'
       - uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc
@@ -115,7 +117,9 @@ jobs:
           terraform_wrapper: false
       - name: Debug OIDC Token Claims
         run: |
-          token=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=vault" | jq -r '.value')
+          token=$(curl -sS \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=vault" | jq -r '.value')
           echo "OIDC Claims payload:"
           echo "$token" | jq -R 'split(".") | .[1] | @base64d | fromjson'
       - uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc

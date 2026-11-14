@@ -1,6 +1,7 @@
 locals {
-  github_issuer  = "https://token.actions.githubusercontent.com"
-  vault_workflow = "${var.github_repository}/.github/workflows/vault-terraform.yml"
+  github_issuer   = "https://token.actions.githubusercontent.com"
+  vault_workflow  = "${var.github_repository}/.github/workflows/vault-terraform.yml"
+  github_owner_id = "124441574"
   github_metadata = {
     actor        = "actor"
     run_id       = "run_id"
@@ -34,7 +35,7 @@ resource "vault_jwt_auth_backend_role" "terraform_plan" {
   role_name         = "terraform-plan"
   role_type         = "jwt"
   bound_audiences   = ["vault"]
-  bound_subject     = "repo:${var.github_repository}:pull_request"
+  bound_subject     = "repo:FatCaf@${local.github_owner_id}/devops@${var.github_repository_id}:pull_request"
   bound_claims_type = "glob"
   bound_claims = {
     repository_id = var.github_repository_id
@@ -53,7 +54,7 @@ resource "vault_jwt_auth_backend_role" "terraform_apply" {
   role_name         = "terraform-apply"
   role_type         = "jwt"
   bound_audiences   = ["vault"]
-  bound_subject     = "repo:${var.github_repository}:ref:refs/heads/main"
+  bound_subject     = "repo:FatCaf@${local.github_owner_id}/devops@${var.github_repository_id}:ref:refs/heads/main"
   bound_claims_type = "string"
   bound_claims = {
     repository_id = var.github_repository_id
