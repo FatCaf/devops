@@ -1,0 +1,41 @@
+architecture: standalone
+
+auth:
+  enabled: true
+  existingSecret: redis-password
+  existingSecretPasswordKey: password
+
+master:
+  count: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+  persistence:
+    enabled: true
+    storageClass: standard-retain
+    size: 1Gi
+  securityContext:
+    enabled: true
+    runAsUser: 1001
+    runAsGroup: 1001
+    fsGroup: 1001
+    runAsNonRoot: true
+    readOnlyRootFilesystem: true
+
+metrics:
+  enabled: true
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+  serviceMonitor:
+    enabled: true
+    namespace: monitoring
+    interval: 15s
+    labels:
+      release: kube-prometheus-stack

@@ -15,6 +15,13 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
+  name: cache
+  labels:
+    app.kubernetes.io/part-of: devops-practice
+---
+apiVersion: v1
+kind: Namespace
+metadata:
   name: messaging
   labels:
     app.kubernetes.io/part-of: devops-practice

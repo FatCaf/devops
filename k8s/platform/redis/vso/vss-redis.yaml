@@ -1,0 +1,14 @@
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: redis-password
+  namespace: cache
+spec:
+  vaultAuthRef: vso-cache
+  type: kv-v2
+  mount: secret
+  path: redis
+  refreshAfter: 1h
+  destination:
+    name: redis-password
+    create: true
