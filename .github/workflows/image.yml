@@ -3,9 +3,15 @@ name: image
 on:
   push:
     branches: [main]
-    paths: [apps/api/**, .github/workflows/image.yml]
+    paths:
+      - apps/api/**
+      - '!apps/api/chart/**'
+      - .github/workflows/image.yml
   pull_request:
-    paths: [apps/api/**, .github/workflows/image.yml]
+    paths:
+      - apps/api/**
+      - '!apps/api/chart/**'
+      - .github/workflows/image.yml
   workflow_dispatch:
 
 permissions:
@@ -15,7 +21,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: write
     steps:
       - uses: actions/checkout@v4
@@ -43,3 +49,17 @@ jobs:
           cache-to: type=gha,mode=max
       - if: github.event_name != 'pull_request'
         run: echo "Pushed ${{ steps.vars.outputs.image }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Update Chart appVersion and push to Git
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          sed -i "s/^appVersion:.*/appVersion: \"${{ steps.vars.outputs.tag }}\"/" apps/api/chart/Chart.yaml
+          if git diff --quiet apps/api/chart/Chart.yaml; then
+            echo "Chart appVersion is already up to date"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add apps/api/chart/Chart.yaml
+            git commit -m "chore(release): bump tasks-api appVersion to ${{ steps.vars.outputs.tag }} [skip ci]"
+            git pull --rebase origin main
+            git push origin main
+          fi
