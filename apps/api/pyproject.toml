@@ -9,6 +9,7 @@ dependencies = [
     "prometheus-client==0.26.0",
     "psycopg-pool==3.3.3",
     "psycopg[binary]==3.3.9",
+    "redis>=8.1.0",
     "uvicorn==0.54.0",
 ]
 

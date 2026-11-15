@@ -50,6 +50,16 @@ class PoolSettings:
 
 
 @dataclass(frozen=True)
+class RedisSettings:
+    host: str
+    port: int
+    password: Credential | None
+    ttl_seconds: int
+    timeout: float
+    enabled: bool
+
+
+@dataclass(frozen=True)
 class DatabaseSettings:
     rw_host: str
     ro_host: str
@@ -119,6 +129,22 @@ def load_database_settings(env: Mapping[str, str]) -> DatabaseSettings:
         ready_timeout=_number(env, "DB_READY_TIMEOUT", 2.0, float),
         application_name=env.get("DB_APPLICATION_NAME", "").strip() or "tasks-api",
         pool=load_pool_settings(env),
+    )
+
+
+def load_redis_settings(env: Mapping[str, str]) -> RedisSettings:
+    host = env.get("REDIS_HOST", "").strip()
+    password_val = env.get("REDIS_PASSWORD") or env.get("REDIS_PASSWORD_FILE")
+    password = Credential.from_env(env, "REDIS_PASSWORD") if password_val else None
+    if password is not None:
+        password.resolve()
+    return RedisSettings(
+        host=host,
+        port=_number(env, "REDIS_PORT", 6379, int),
+        password=password,
+        ttl_seconds=_number(env, "REDIS_CACHE_TTL", 60, int),
+        timeout=_number(env, "REDIS_TIMEOUT", 0.5, float),
+        enabled=bool(host),
     )
 
 

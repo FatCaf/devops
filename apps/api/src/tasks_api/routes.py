@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 
+from tasks_api.cache import CacheService
 from tasks_api.models import HealthStatus, Task, TaskCreate
 from tasks_api.repository import ReadinessProbe, ReadSource, TaskRepository
 
@@ -24,8 +25,13 @@ def get_readiness_probe(request: Request) -> ReadinessProbe:
     return request.app.state.readiness
 
 
+def get_cache(request: Request) -> CacheService | None:
+    return getattr(request.app.state, "cache", None)
+
+
 Repository = Annotated[TaskRepository, Depends(get_repository)]
 Readiness = Annotated[ReadinessProbe, Depends(get_readiness_probe)]
+Cache = Annotated[CacheService | None, Depends(get_cache)]
 
 
 def read_source(primary: bool) -> ReadSource:
@@ -50,17 +56,45 @@ async def readiness(probe: Readiness) -> HealthStatus | JSONResponse:
 @router.get("/tasks", response_model=list[Task], tags=["tasks"])
 async def list_tasks(
     repository: Repository,
+    response: Response,
+    cache: Cache,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
     primary: ReadFromPrimary = False,
 ) -> list[Task]:
+    if not primary and cache is not None and cache.is_enabled:
+        cached = await cache.get_tasks_list(limit=limit, offset=offset)
+        if cached is not None:
+            response.headers["X-Cache"] = "HIT"
+            return cached
+        tasks = await repository.list_tasks(limit=limit, offset=offset, source=read_source(primary))
+        response.headers["X-Cache"] = "MISS"
+        await cache.set_tasks_list(limit=limit, offset=offset, tasks=tasks)
+        return tasks
+    response.headers["X-Cache"] = "BYPASS"
     return await repository.list_tasks(limit=limit, offset=offset, source=read_source(primary))
 
 
 @router.get("/tasks/{task_id}", response_model=Task, tags=["tasks"])
 async def get_task(
-    task_id: TaskId, repository: Repository, primary: ReadFromPrimary = False
+    task_id: TaskId,
+    repository: Repository,
+    response: Response,
+    cache: Cache,
+    primary: ReadFromPrimary = False,
 ) -> Task:
+    if not primary and cache is not None and cache.is_enabled:
+        cached = await cache.get_task(task_id)
+        if cached is not None:
+            response.headers["X-Cache"] = "HIT"
+            return cached
+        task = await repository.get_task(task_id, source=read_source(primary))
+        if task is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="task not found")
+        response.headers["X-Cache"] = "MISS"
+        await cache.set_task(task)
+        return task
+    response.headers["X-Cache"] = "BYPASS"
     task = await repository.get_task(task_id, source=read_source(primary))
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="task not found")
@@ -68,14 +102,20 @@ async def get_task(
 
 
 @router.post("/tasks", response_model=Task, status_code=status.HTTP_201_CREATED, tags=["tasks"])
-async def create_task(payload: TaskCreate, repository: Repository, response: Response) -> Task:
+async def create_task(
+    payload: TaskCreate, repository: Repository, response: Response, cache: Cache
+) -> Task:
     task = await repository.create_task(payload.title)
     response.headers["Location"] = f"/tasks/{task.id}"
+    if cache is not None and cache.is_enabled:
+        await cache.invalidate()
     return task
 
 
 @router.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["tasks"])
-async def delete_task(task_id: TaskId, repository: Repository) -> Response:
+async def delete_task(task_id: TaskId, repository: Repository, cache: Cache) -> Response:
     if not await repository.delete_task(task_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="task not found")
+    if cache is not None and cache.is_enabled:
+        await cache.invalidate(task_id=task_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

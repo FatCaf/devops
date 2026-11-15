@@ -11,10 +11,11 @@ from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest
 from psycopg_pool import AsyncConnectionPool
 
-from tasks_api.config import load_database_settings, load_log_level
+from tasks_api.cache import CacheService
+from tasks_api.config import load_database_settings, load_log_level, load_redis_settings
 from tasks_api.database import Database, PostgresTaskRepository
 from tasks_api.logging_setup import configure_logging
-from tasks_api.metrics import HttpMetrics, PoolStatsCollector
+from tasks_api.metrics import CacheMetrics, HttpMetrics, PoolStatsCollector
 from tasks_api.repository import DatabaseUnavailableError
 from tasks_api.routes import router
 
@@ -31,13 +32,19 @@ logger = logging.getLogger("tasks_api")
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     database = Database(load_database_settings(os.environ))
     await database.open()
+    cache_metrics = getattr(app.state, "cache_metrics", None)
+    cache = CacheService(load_redis_settings(os.environ), cache_metrics)
+    await cache.open()
+
     app.state.database = database
     app.state.repository = PostgresTaskRepository(database)
     app.state.readiness = database
+    app.state.cache = cache
     try:
         yield
     finally:
         logger.info("shutting down")
+        await cache.close()
         await database.close()
 
 
@@ -115,6 +122,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="tasks-api", version="0.1.0", lifespan=lifespan)
     registry = CollectorRegistry()
     registry.register(PoolStatsCollector(database_pools(app)))
+    app.state.cache_metrics = CacheMetrics(registry)
     install_observability(app, HttpMetrics(registry))
     install_error_handlers(app)
     install_metrics_endpoint(app, registry)

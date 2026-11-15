@@ -37,6 +37,37 @@ class HttpMetrics:
         self.latency.labels(**labels).observe(duration_seconds)
 
 
+class CacheMetrics:
+    def __init__(self, registry: CollectorRegistry) -> None:
+        self.hits = Counter(
+            "redis_cache_hits_total",
+            "Total Redis cache hits",
+            ["endpoint"],
+            registry=registry,
+        )
+        self.misses = Counter(
+            "redis_cache_misses_total",
+            "Total Redis cache misses",
+            ["endpoint"],
+            registry=registry,
+        )
+        self.errors = Counter(
+            "redis_cache_errors_total",
+            "Total Redis cache operation or connection errors",
+            ["operation"],
+            registry=registry,
+        )
+
+    def record_hit(self, endpoint: str) -> None:
+        self.hits.labels(endpoint=endpoint).inc()
+
+    def record_miss(self, endpoint: str) -> None:
+        self.misses.labels(endpoint=endpoint).inc()
+
+    def record_error(self, operation: str) -> None:
+        self.errors.labels(operation=operation).inc()
+
+
 class PoolStatsCollector(Collector):
     def __init__(self, pools_provider: Callable[[], tuple[AsyncConnectionPool, ...]]) -> None:
         self.pools_provider = pools_provider
