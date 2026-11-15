@@ -39,6 +39,14 @@ spec:
         vault.hashicorp.com/agent-inject-perms-database: "0400"
         vault.hashicorp.com/agent-inject-command-database: |
           sh -c 'head -n 1 /vault/secrets/database > /vault/secrets/db-username.tmp && mv -f /vault/secrets/db-username.tmp /vault/secrets/db-username && sed -n "2p" /vault/secrets/database > /vault/secrets/db-password.tmp && mv -f /vault/secrets/db-password.tmp /vault/secrets/db-password'
+        {{- if and .Values.vault.enabled .Values.redis.enabled }}
+        vault.hashicorp.com/agent-inject-secret-redis: {{ .Values.vault.redisSecretPath | quote }}
+        vault.hashicorp.com/agent-inject-template-redis: |
+          {{`{{- with secret "`}}{{ .Values.vault.redisSecretPath }}{{`" -}}`}}
+          {{`{{ .Data.data.password }}`}}
+          {{`{{- end -}}`}}
+        vault.hashicorp.com/agent-inject-perms-redis: "0400"
+        {{- end }}
         vault.hashicorp.com/agent-requests-cpu: {{ .Values.vault.agentResources.requests.cpu | quote }}
         vault.hashicorp.com/agent-requests-mem: {{ .Values.vault.agentResources.requests.memory | quote }}
         vault.hashicorp.com/agent-limits-cpu: ""
@@ -82,6 +90,16 @@ spec:
               value: "/vault/secrets/db-password"
             - name: DB_POOL_MAX_LIFETIME
               value: {{ .Values.database.poolMaxLifetime | quote }}
+            {{- if .Values.redis.enabled }}
+            - name: REDIS_HOST
+              value: {{ .Values.redis.host | quote }}
+            - name: REDIS_PORT
+              value: {{ .Values.redis.port | quote }}
+            - name: REDIS_CACHE_TTL
+              value: {{ .Values.redis.cacheTtl | quote }}
+            - name: REDIS_PASSWORD_FILE
+              value: "/vault/secrets/redis"
+            {{- end }}
           ports:
             - name: http
               containerPort: 8000

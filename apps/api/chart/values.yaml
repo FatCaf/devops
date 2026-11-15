@@ -18,11 +18,18 @@ database:
   name: tasks_db
   poolMaxLifetime: 900
 
+redis:
+  enabled: true
+  host: redis-master.cache.svc.cluster.local
+  port: 6379
+  cacheTtl: 60
+
 vault:
   enabled: true
   role: tasks-api
   agentServiceAccountTokenVolumeName: vault-token
   credsPath: database/creds/tasks-api
+  redisSecretPath: secret/data/redis
   agentResources:
     requests:
       cpu: 25m
