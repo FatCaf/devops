@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 
-from tasks_api.cache import CacheService
+from tasks_api.cache import CacheService, CacheUnavailableError
 from tasks_api.models import HealthStatus, Task, TaskCreate
 from tasks_api.repository import ReadinessProbe, ReadSource, TaskRepository
 
@@ -63,14 +63,19 @@ async def list_tasks(
     primary: ReadFromPrimary = False,
 ) -> list[Task]:
     if not primary and cache is not None and cache.is_enabled:
-        cached = await cache.get_tasks_list(limit=limit, offset=offset)
-        if cached is not None:
-            response.headers["X-Cache"] = "HIT"
-            return cached
-        tasks = await repository.list_tasks(limit=limit, offset=offset, source=read_source(primary))
-        response.headers["X-Cache"] = "MISS"
-        await cache.set_tasks_list(limit=limit, offset=offset, tasks=tasks)
-        return tasks
+        try:
+            cached = await cache.get_tasks_list(limit=limit, offset=offset)
+            if cached is not None:
+                response.headers["X-Cache"] = "HIT"
+                return cached
+            tasks = await repository.list_tasks(
+                limit=limit, offset=offset, source=read_source(primary)
+            )
+            response.headers["X-Cache"] = "MISS"
+            await cache.set_tasks_list(limit=limit, offset=offset, tasks=tasks)
+            return tasks
+        except CacheUnavailableError:
+            pass
     response.headers["X-Cache"] = "BYPASS"
     return await repository.list_tasks(limit=limit, offset=offset, source=read_source(primary))
 
@@ -84,16 +89,19 @@ async def get_task(
     primary: ReadFromPrimary = False,
 ) -> Task:
     if not primary and cache is not None and cache.is_enabled:
-        cached = await cache.get_task(task_id)
-        if cached is not None:
-            response.headers["X-Cache"] = "HIT"
-            return cached
-        task = await repository.get_task(task_id, source=read_source(primary))
-        if task is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="task not found")
-        response.headers["X-Cache"] = "MISS"
-        await cache.set_task(task)
-        return task
+        try:
+            cached = await cache.get_task(task_id)
+            if cached is not None:
+                response.headers["X-Cache"] = "HIT"
+                return cached
+            task = await repository.get_task(task_id, source=read_source(primary))
+            if task is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="task not found")
+            response.headers["X-Cache"] = "MISS"
+            await cache.set_task(task)
+            return task
+        except CacheUnavailableError:
+            pass
     response.headers["X-Cache"] = "BYPASS"
     task = await repository.get_task(task_id, source=read_source(primary))
     if task is None:

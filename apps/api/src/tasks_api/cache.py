@@ -12,6 +12,10 @@ from tasks_api.models import Task
 logger = logging.getLogger("tasks_api.cache")
 
 
+class CacheUnavailableError(Exception):
+    """Raised when Redis is unreachable or connection fails."""
+
+
 class CacheService:
     def __init__(self, settings: RedisSettings, metrics: CacheMetrics | None = None) -> None:
         self.settings = settings
@@ -52,23 +56,27 @@ class CacheService:
 
     async def get_task(self, task_id: int) -> Task | None:
         if not self.is_enabled or self._client is None:
-            return None
+            raise CacheUnavailableError("cache is disabled or client not initialized")
         key = f"task:{task_id}"
         try:
             raw = await self._client.get(key)
-            if raw is None:
-                if self.metrics:
-                    self.metrics.record_miss("/tasks/{task_id}")
-                return None
-            if self.metrics:
-                self.metrics.record_hit("/tasks/{task_id}")
-            data = json.loads(raw)
-            return Task.model_validate(data)
-        except (RedisError, OSError, ValueError) as error:
-            logger.warning("cache get_task error for key %s: %s", key, error)
+        except (RedisError, OSError) as error:
+            logger.warning("cache get_task connection error for key %s: %s", key, error)
             if self.metrics:
                 self.metrics.record_error("get_task")
+            raise CacheUnavailableError(str(error)) from error
+        except ValueError as error:
+            logger.warning("cache get_task corrupt data for key %s: %s", key, error)
             return None
+
+        if raw is None:
+            if self.metrics:
+                self.metrics.record_miss("/tasks/{task_id}")
+            return None
+        if self.metrics:
+            self.metrics.record_hit("/tasks/{task_id}")
+        data = json.loads(raw)
+        return Task.model_validate(data)
 
     async def set_task(self, task: Task) -> None:
         if not self.is_enabled or self._client is None:
@@ -84,23 +92,27 @@ class CacheService:
 
     async def get_tasks_list(self, limit: int, offset: int) -> list[Task] | None:
         if not self.is_enabled or self._client is None:
-            return None
+            raise CacheUnavailableError("cache is disabled or client not initialized")
         key = f"tasks:list:{limit}:{offset}"
         try:
             raw = await self._client.get(key)
-            if raw is None:
-                if self.metrics:
-                    self.metrics.record_miss("/tasks")
-                return None
-            if self.metrics:
-                self.metrics.record_hit("/tasks")
-            items = json.loads(raw)
-            return [Task.model_validate(item) for item in items]
-        except (RedisError, OSError, ValueError) as error:
-            logger.warning("cache get_tasks_list error for key %s: %s", key, error)
+        except (RedisError, OSError) as error:
+            logger.warning("cache get_tasks_list connection error for key %s: %s", key, error)
             if self.metrics:
                 self.metrics.record_error("get_tasks_list")
+            raise CacheUnavailableError(str(error)) from error
+        except ValueError as error:
+            logger.warning("cache get_tasks_list corrupt data for key %s: %s", key, error)
             return None
+
+        if raw is None:
+            if self.metrics:
+                self.metrics.record_miss("/tasks")
+            return None
+        if self.metrics:
+            self.metrics.record_hit("/tasks")
+        items = json.loads(raw)
+        return [Task.model_validate(item) for item in items]
 
     async def set_tasks_list(self, limit: int, offset: int, tasks: Sequence[Task]) -> None:
         if not self.is_enabled or self._client is None:

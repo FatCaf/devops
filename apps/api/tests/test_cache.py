@@ -1,10 +1,11 @@
+import json
 from collections.abc import Sequence
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
-from tasks_api.cache import CacheService
+from tasks_api.cache import CacheService, CacheUnavailableError
 from tasks_api.config import RedisSettings
 from tasks_api.models import Task
 from tasks_api.routes import get_cache
@@ -28,11 +29,11 @@ class FakeCache(CacheService):
 
     @property
     def is_enabled(self) -> bool:
-        return not self.should_fail
+        return True
 
     async def get_task(self, task_id: int) -> Task | None:
         if self.should_fail:
-            return None
+            raise CacheUnavailableError("Redis is down")
         raw = self.storage.get(f"task:{task_id}")
         return Task.model_validate_json(raw) if raw else None
 
@@ -43,19 +44,15 @@ class FakeCache(CacheService):
 
     async def get_tasks_list(self, limit: int, offset: int) -> list[Task] | None:
         if self.should_fail:
-            return None
+            raise CacheUnavailableError("Redis is down")
         raw = self.storage.get(f"tasks:list:{limit}:{offset}")
         if not raw:
             return None
-        import json
-
         return [Task.model_validate(item) for item in json.loads(raw)]
 
     async def set_tasks_list(self, limit: int, offset: int, tasks: Sequence[Task]) -> None:
         if self.should_fail:
             return
-        import json
-
         self.storage[f"tasks:list:{limit}:{offset}"] = json.dumps(
             [task.model_dump(mode="json") for task in tasks]
         )
@@ -142,7 +139,14 @@ async def test_graceful_fallback_when_cache_fails(
     app.dependency_overrides[get_cache] = lambda: failing_cache
     task = await repository.create_task("Fallback Task")
 
+    # Single task endpoint
     response = await client.get(f"/tasks/{task.id}")
     assert response.status_code == 200
     assert response.headers["X-Cache"] == "BYPASS"
     assert response.json()["title"] == "Fallback Task"
+
+    # Tasks list endpoint
+    list_response = await client.get("/tasks")
+    assert list_response.status_code == 200
+    assert list_response.headers["X-Cache"] == "BYPASS"
+    assert len(list_response.json()) == 1
