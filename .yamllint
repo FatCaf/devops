@@ -2,6 +2,7 @@ extends: default
 
 ignore: |
   apps/*/chart/templates/
+  **/dashboard.yaml
 
 rules:
   document-start: disable
