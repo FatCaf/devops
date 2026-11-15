@@ -60,6 +60,22 @@ class RedisSettings:
 
 
 @dataclass(frozen=True)
+class RabbitMQSettings:
+    host: str
+    port: int
+    user: Credential
+    password: Credential
+    queue_name: str
+    timeout: float
+    enabled: bool
+
+    def get_url(self) -> str:
+        u = self.user.resolve()
+        p = self.password.resolve()
+        return f"amqp://{u}:{p}@{self.host}:{self.port}/"
+
+
+@dataclass(frozen=True)
 class DatabaseSettings:
     rw_host: str
     ro_host: str
@@ -145,6 +161,25 @@ def load_redis_settings(env: Mapping[str, str]) -> RedisSettings:
         ttl_seconds=_number(env, "REDIS_CACHE_TTL", 60, int),
         timeout=_number(env, "REDIS_TIMEOUT", 0.5, float),
         enabled=bool(host),
+    )
+
+
+def load_rabbitmq_settings(env: Mapping[str, str]) -> RabbitMQSettings:
+    host = env.get("RABBITMQ_HOST", "").strip()
+    user = Credential.from_env(env, "RABBITMQ_USER")
+    password = Credential.from_env(env, "RABBITMQ_PASSWORD")
+    enabled = bool(host)
+    if enabled:
+        user.resolve()
+        password.resolve()
+    return RabbitMQSettings(
+        host=host,
+        port=_number(env, "RABBITMQ_PORT", 5672, int),
+        user=user,
+        password=password,
+        queue_name=env.get("RABBITMQ_QUEUE", "").strip() or "tasks",
+        timeout=_number(env, "RABBITMQ_TIMEOUT", 5.0, float),
+        enabled=enabled,
     )
 
 

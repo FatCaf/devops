@@ -90,4 +90,12 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+    # 5. RabbitMQ Message Broker
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: messaging
+      ports:
+        - protocol: TCP
+          port: 5672
 {{- end }}

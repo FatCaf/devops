@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 from tasks_api.cache import CacheService, CacheUnavailableError
 from tasks_api.models import HealthStatus, Task, TaskCreate
+from tasks_api.queue import RabbitMQPublisher
 from tasks_api.repository import ReadinessProbe, ReadSource, TaskRepository
 
 POSTGRES_BIGINT_MAX = 2**63 - 1
@@ -29,9 +30,14 @@ def get_cache(request: Request) -> CacheService | None:
     return getattr(request.app.state, "cache", None)
 
 
+def get_publisher(request: Request) -> RabbitMQPublisher | None:
+    return getattr(request.app.state, "publisher", None)
+
+
 Repository = Annotated[TaskRepository, Depends(get_repository)]
 Readiness = Annotated[ReadinessProbe, Depends(get_readiness_probe)]
 Cache = Annotated[CacheService | None, Depends(get_cache)]
+Publisher = Annotated[RabbitMQPublisher | None, Depends(get_publisher)]
 
 
 def read_source(primary: bool) -> ReadSource:
@@ -40,6 +46,11 @@ def read_source(primary: bool) -> ReadSource:
 
 @router.get("/healthz", response_model=HealthStatus, tags=["probes"])
 async def liveness() -> HealthStatus:
+    return HealthStatus(status="ok")
+
+
+@router.get("/health", response_model=HealthStatus, tags=["probes"])
+async def health() -> HealthStatus:
     return HealthStatus(status="ok")
 
 
@@ -111,10 +122,16 @@ async def get_task(
 
 @router.post("/tasks", response_model=Task, status_code=status.HTTP_201_CREATED, tags=["tasks"])
 async def create_task(
-    payload: TaskCreate, repository: Repository, response: Response, cache: Cache
+    payload: TaskCreate,
+    repository: Repository,
+    response: Response,
+    cache: Cache,
+    publisher: Publisher,
 ) -> Task:
     task = await repository.create_task(payload.title)
     response.headers["Location"] = f"/tasks/{task.id}"
+    if publisher is not None and publisher.is_enabled:
+        await publisher.publish_task(task.id, task.title)
     if cache is not None and cache.is_enabled:
         await cache.invalidate()
     return task

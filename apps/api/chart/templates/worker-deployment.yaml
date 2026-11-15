@@ -1,0 +1,134 @@
+{{- if .Values.worker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tasks-api.fullname" . }}-worker
+  labels:
+    {{- include "tasks-api.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "tasks-api.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "tasks-api.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+      annotations:
+        {{- if .Values.vault.enabled }}
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: {{ .Values.vault.role | quote }}
+        vault.hashicorp.com/agent-pre-populate: "true"
+        vault.hashicorp.com/agent-init-first: "true"
+        vault.hashicorp.com/agent-run-as-same-user: "true"
+        vault.hashicorp.com/agent-run-as-user: "10001"
+        vault.hashicorp.com/agent-run-as-group: "10001"
+        vault.hashicorp.com/agent-service-account-token-volume-name: {{ .Values.vault.agentServiceAccountTokenVolumeName | quote }}
+        vault.hashicorp.com/agent-inject-secret-database: {{ .Values.vault.credsPath | quote }}
+        vault.hashicorp.com/agent-inject-template-database: |
+          {{`{{- with secret "`}}{{ .Values.vault.credsPath }}{{`" -}}`}}
+          {{`{{ .Data.username }}`}}
+          {{`{{ .Data.password }}`}}
+          {{`{{- end -}}`}}
+        vault.hashicorp.com/agent-inject-perms-database: "0400"
+        vault.hashicorp.com/agent-inject-command-database: |
+          sh -c 'head -n 1 /vault/secrets/database > /vault/secrets/db-username.tmp && mv -f /vault/secrets/db-username.tmp /vault/secrets/db-username && sed -n "2p" /vault/secrets/database > /vault/secrets/db-password.tmp && mv -f /vault/secrets/db-password.tmp /vault/secrets/db-password'
+        {{- if .Values.rabbitmq.enabled }}
+        vault.hashicorp.com/agent-inject-secret-rabbitmq: {{ .Values.vault.rabbitmqSecretPath | quote }}
+        vault.hashicorp.com/agent-inject-template-rabbitmq: |
+          {{`{{- with secret "`}}{{ .Values.vault.rabbitmqSecretPath }}{{`" -}}`}}
+          {{`{{ .Data.data.username }}`}}
+          {{`{{ .Data.data.password }}`}}
+          {{`{{- end -}}`}}
+        vault.hashicorp.com/agent-inject-perms-rabbitmq: "0400"
+        vault.hashicorp.com/agent-inject-command-rabbitmq: |
+          sh -c 'head -n 1 /vault/secrets/rabbitmq > /vault/secrets/rabbitmq-username.tmp && mv -f /vault/secrets/rabbitmq-username.tmp /vault/secrets/rabbitmq-username && sed -n "2p" /vault/secrets/rabbitmq > /vault/secrets/rabbitmq-password.tmp && mv -f /vault/secrets/rabbitmq-password.tmp /vault/secrets/rabbitmq-password'
+        {{- end }}
+        vault.hashicorp.com/agent-requests-cpu: {{ .Values.vault.agentResources.requests.cpu | quote }}
+        vault.hashicorp.com/agent-requests-mem: {{ .Values.vault.agentResources.requests.memory | quote }}
+        vault.hashicorp.com/agent-limits-cpu: ""
+        vault.hashicorp.com/agent-limits-mem: {{ .Values.vault.agentResources.limits.memory | quote }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tasks-worker
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - python
+            - -m
+            - tasks_api.worker
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: DB_RW_HOST
+              value: {{ .Values.database.rwHost | quote }}
+            - name: DB_RO_HOST
+              value: {{ .Values.database.roHost | quote }}
+            - name: DB_PORT
+              value: {{ .Values.database.port | quote }}
+            - name: DB_NAME
+              value: {{ .Values.database.name | quote }}
+            - name: DB_USER_FILE
+              value: "/vault/secrets/db-username"
+            - name: DB_PASSWORD_FILE
+              value: "/vault/secrets/db-password"
+            - name: DB_POOL_MAX_LIFETIME
+              value: {{ .Values.database.poolMaxLifetime | quote }}
+            {{- if .Values.rabbitmq.enabled }}
+            - name: RABBITMQ_HOST
+              value: {{ .Values.rabbitmq.host | quote }}
+            - name: RABBITMQ_PORT
+              value: {{ .Values.rabbitmq.port | quote }}
+            - name: RABBITMQ_QUEUE
+              value: {{ .Values.rabbitmq.queue | quote }}
+            - name: RABBITMQ_USER_FILE
+              value: "/vault/secrets/rabbitmq-username"
+            - name: RABBITMQ_PASSWORD_FILE
+              value: "/vault/secrets/rabbitmq-password"
+            {{- end }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        {{- if .Values.vault.enabled }}
+        - name: {{ .Values.vault.agentServiceAccountTokenVolumeName }}
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: vault
+                  expirationSeconds: 600
+        {{- end }}
+{{- end }}

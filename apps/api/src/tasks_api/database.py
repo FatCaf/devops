@@ -21,9 +21,17 @@ UNAVAILABLE_ERRORS: tuple[type[Exception], ...] = (
     psycopg.errors.ReadOnlySqlTransaction,
 )
 
-LIST_TASKS_SQL = "SELECT id, title, created_at FROM tasks ORDER BY id DESC LIMIT %s OFFSET %s"
-GET_TASK_SQL = "SELECT id, title, created_at FROM tasks WHERE id = %s"
-CREATE_TASK_SQL = "INSERT INTO tasks (title) VALUES (%s) RETURNING id, title, created_at"
+LIST_TASKS_SQL = (
+    "SELECT id, title, status, created_at FROM tasks ORDER BY id DESC LIMIT %s OFFSET %s"
+)
+GET_TASK_SQL = "SELECT id, title, status, created_at FROM tasks WHERE id = %s"
+CREATE_TASK_SQL = (
+    "INSERT INTO tasks (title, status) VALUES (%s, 'pending') "
+    "RETURNING id, title, status, created_at"
+)
+UPDATE_TASK_STATUS_SQL = (
+    "UPDATE tasks SET status = %s WHERE id = %s RETURNING id, title, status, created_at"
+)
 DELETE_TASK_SQL = "DELETE FROM tasks WHERE id = %s"
 
 
@@ -172,6 +180,14 @@ class PostgresTaskRepository:
                 return created
 
         return await run_with_retry(insert, self.write_attempts)
+
+    async def update_task_status(self, task_id: int, status: str) -> Task | None:
+        async def update() -> Task | None:
+            async with task_cursor(self.database.write_pool) as cursor:
+                await cursor.execute(UPDATE_TASK_STATUS_SQL, (status, task_id))
+                return await cursor.fetchone()
+
+        return await run_with_retry(update, self.write_attempts)
 
     async def delete_task(self, task_id: int) -> bool:
         async def delete() -> bool:

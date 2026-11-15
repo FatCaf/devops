@@ -5,6 +5,7 @@ description = "Tasks REST API over CloudNativePG"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "aio-pika>=9.5.0",
     "fastapi==0.162.5",
     "prometheus-client==0.26.0",
     "psycopg-pool==3.3.3",
@@ -15,6 +16,7 @@ dependencies = [
 
 [project.scripts]
 tasks-api = "tasks_api.__main__:main"
+tasks-worker = "tasks_api.worker:main"
 
 [build-system]
 requires = ["uv_build>=0.11.13,<0.12"]

@@ -1,0 +1,37 @@
+auth:
+  username: tasks_app
+  existingPasswordSecret: rabbitmq-secret
+  existingErlangSecret: rabbitmq-secret
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 512Mi
+
+persistence:
+  enabled: true
+  storageClass: standard-retain
+  size: 2Gi
+
+podSecurityContext:
+  enabled: true
+  fsGroup: 1001
+
+containerSecurityContext:
+  enabled: true
+  runAsUser: 1001
+  runAsNonRoot: true
+
+metrics:
+  enabled: true
+  plugins: "rabbitmq_prometheus"
+  serviceMonitor:
+    enabled: true
+    namespace: monitoring
+    interval: 15s
+    labels:
+      release: kube-prometheus-stack

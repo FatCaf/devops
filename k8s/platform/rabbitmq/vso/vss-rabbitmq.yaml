@@ -1,0 +1,20 @@
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: rabbitmq-secret
+  namespace: messaging
+spec:
+  vaultAuthRef: vso-messaging
+  type: kv-v2
+  mount: secret
+  path: rabbitmq
+  refreshAfter: 1h
+  destination:
+    name: rabbitmq-secret
+    create: true
+    transformation:
+      templates:
+        rabbitmq-password:
+          text: '{{ get .Secrets "password" }}'
+        rabbitmq-erlang-cookie:
+          text: '{{ get .Secrets "erlang_cookie" }}'

@@ -38,10 +38,19 @@ class FakeRepository:
 
     async def create_task(self, title: str) -> Task:
         self._ensure_available()
-        task = Task(id=self.next_id, title=title, created_at=FIXED_TIME)
+        task = Task(id=self.next_id, title=title, status="pending", created_at=FIXED_TIME)
         self.tasks[task.id] = task
         self.next_id += 1
         return task
+
+    async def update_task_status(self, task_id: int, status: str) -> Task | None:
+        self._ensure_available()
+        task = self.tasks.get(task_id)
+        if task is None:
+            return None
+        updated = Task(id=task.id, title=task.title, status=status, created_at=task.created_at)
+        self.tasks[task_id] = updated
+        return updated
 
     async def delete_task(self, task_id: int) -> bool:
         self._ensure_available()
@@ -68,14 +77,14 @@ def readiness() -> FakeReadiness:
 
 @pytest.fixture
 def app(repository: FakeRepository, readiness: FakeReadiness) -> FastAPI:
-    application = create_app()
-    application.dependency_overrides[get_repository] = lambda: repository
-    application.dependency_overrides[get_readiness_probe] = lambda: readiness
-    return application
+    instance = create_app()
+    instance.dependency_overrides[get_repository] = lambda: repository
+    instance.dependency_overrides[get_readiness_probe] = lambda: readiness
+    return instance
 
 
 @pytest.fixture
 async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http:
-        yield http
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as instance:
+        yield instance

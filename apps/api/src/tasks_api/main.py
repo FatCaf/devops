@@ -12,10 +12,16 @@ from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_l
 from psycopg_pool import AsyncConnectionPool
 
 from tasks_api.cache import CacheService
-from tasks_api.config import load_database_settings, load_log_level, load_redis_settings
+from tasks_api.config import (
+    load_database_settings,
+    load_log_level,
+    load_rabbitmq_settings,
+    load_redis_settings,
+)
 from tasks_api.database import Database, PostgresTaskRepository
 from tasks_api.logging_setup import configure_logging
 from tasks_api.metrics import CacheMetrics, HttpMetrics, PoolStatsCollector
+from tasks_api.queue import RabbitMQPublisher
 from tasks_api.repository import DatabaseUnavailableError
 from tasks_api.routes import router
 
@@ -35,15 +41,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     cache_metrics = getattr(app.state, "cache_metrics", None)
     cache = CacheService(load_redis_settings(os.environ), cache_metrics)
     await cache.open()
+    publisher = RabbitMQPublisher(load_rabbitmq_settings(os.environ))
+    await publisher.open()
 
     app.state.database = database
     app.state.repository = PostgresTaskRepository(database)
     app.state.readiness = database
     app.state.cache = cache
+    app.state.publisher = publisher
     try:
         yield
     finally:
         logger.info("shutting down")
+        await publisher.close()
         await cache.close()
         await database.close()
 

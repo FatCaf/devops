@@ -47,6 +47,17 @@ spec:
           {{`{{- end -}}`}}
         vault.hashicorp.com/agent-inject-perms-redis: "0400"
         {{- end }}
+        {{- if and .Values.vault.enabled .Values.rabbitmq.enabled }}
+        vault.hashicorp.com/agent-inject-secret-rabbitmq: {{ .Values.vault.rabbitmqSecretPath | quote }}
+        vault.hashicorp.com/agent-inject-template-rabbitmq: |
+          {{`{{- with secret "`}}{{ .Values.vault.rabbitmqSecretPath }}{{`" -}}`}}
+          {{`{{ .Data.data.username }}`}}
+          {{`{{ .Data.data.password }}`}}
+          {{`{{- end -}}`}}
+        vault.hashicorp.com/agent-inject-perms-rabbitmq: "0400"
+        vault.hashicorp.com/agent-inject-command-rabbitmq: |
+          sh -c 'head -n 1 /vault/secrets/rabbitmq > /vault/secrets/rabbitmq-username.tmp && mv -f /vault/secrets/rabbitmq-username.tmp /vault/secrets/rabbitmq-username && sed -n "2p" /vault/secrets/rabbitmq > /vault/secrets/rabbitmq-password.tmp && mv -f /vault/secrets/rabbitmq-password.tmp /vault/secrets/rabbitmq-password'
+        {{- end }}
         vault.hashicorp.com/agent-requests-cpu: {{ .Values.vault.agentResources.requests.cpu | quote }}
         vault.hashicorp.com/agent-requests-mem: {{ .Values.vault.agentResources.requests.memory | quote }}
         vault.hashicorp.com/agent-limits-cpu: ""
@@ -99,6 +110,18 @@ spec:
               value: {{ .Values.redis.cacheTtl | quote }}
             - name: REDIS_PASSWORD_FILE
               value: "/vault/secrets/redis"
+            {{- end }}
+            {{- if .Values.rabbitmq.enabled }}
+            - name: RABBITMQ_HOST
+              value: {{ .Values.rabbitmq.host | quote }}
+            - name: RABBITMQ_PORT
+              value: {{ .Values.rabbitmq.port | quote }}
+            - name: RABBITMQ_QUEUE
+              value: {{ .Values.rabbitmq.queue | quote }}
+            - name: RABBITMQ_USER_FILE
+              value: "/vault/secrets/rabbitmq-username"
+            - name: RABBITMQ_PASSWORD_FILE
+              value: "/vault/secrets/rabbitmq-password"
             {{- end }}
           ports:
             - name: http

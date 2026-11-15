@@ -37,6 +37,13 @@ releases:
     values:
       - k8s/platform/redis/values.yaml
 
+  - name: rabbitmq
+    namespace: messaging
+    chart: bitnami/rabbitmq
+    version: 15.3.0
+    values:
+      - k8s/platform/rabbitmq/values.yaml
+
   - name: cert-manager
     namespace: cert-manager
     chart: jetstack/cert-manager

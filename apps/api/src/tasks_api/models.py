@@ -19,6 +19,7 @@ class TaskCreate(BaseModel):
 class Task(BaseModel):
     id: int
     title: str
+    status: str = "pending"
     created_at: datetime
 
 
