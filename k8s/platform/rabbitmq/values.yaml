@@ -1,3 +1,12 @@
+global:
+  security:
+    allowInsecureImages: true
+
+image:
+  registry: docker.io
+  repository: bitnamilegacy/rabbitmq
+  tag: 4.0.5-debian-12-r2
+
 auth:
   username: tasks_app
   existingPasswordSecret: rabbitmq-secret
