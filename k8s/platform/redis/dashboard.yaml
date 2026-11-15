@@ -1,0 +1,327 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-grafana-dashboard
+  namespace: cache
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/name: redis
+data:
+  redis-dashboard.json: |-
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 1,
+      "id": null,
+      "links": [],
+      "liveNow": false,
+      "panels": [
+        {
+          "collapsed": false,
+          "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+          "id": 1,
+          "title": "Redis Status",
+          "type": "stat",
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "redis_up{namespace=\"cache\"}",
+              "legendFormat": "Status",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": { "mode": "thresholds" },
+              "mappings": [
+                {
+                  "options": {
+                    "0": { "color": "red", "text": "DOWN" },
+                    "1": { "color": "green", "text": "UP" }
+                  },
+                  "type": "value"
+                }
+              ],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "red", "value": null },
+                  { "color": "green", "value": 1 }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 4, "w": 5, "x": 4, "y": 0 },
+          "id": 2,
+          "title": "Connected Clients",
+          "type": "stat",
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "redis_connected_clients{namespace=\"cache\"} or vector(0)",
+              "legendFormat": "Clients",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": { "mode": "palette-classic" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "blue", "value": null }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 4, "w": 5, "x": 9, "y": 0 },
+          "id": 3,
+          "title": "Memory Used",
+          "type": "stat",
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "redis_memory_used_bytes{namespace=\"cache\"} or vector(0)",
+              "legendFormat": "Used",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "color": { "mode": "thresholds" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 67108864 },
+                  { "color": "red", "value": 104857600 }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 4, "w": 5, "x": 14, "y": 0 },
+          "id": 4,
+          "title": "Cache Hit Rate",
+          "type": "stat",
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "(sum(rate(redis_keyspace_hits_total{namespace=\"cache\"}[5m])) / (sum(rate(redis_keyspace_hits_total{namespace=\"cache\"}[5m])) + sum(rate(redis_keyspace_misses_total{namespace=\"cache\"}[5m])))) * 100 or vector(0)",
+              "legendFormat": "Hit Rate",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "color": { "mode": "thresholds" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "red", "value": null },
+                  { "color": "yellow", "value": 50 },
+                  { "color": "green", "value": 80 }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 4, "w": 5, "x": 19, "y": 0 },
+          "id": 5,
+          "title": "Total Stored Keys",
+          "type": "stat",
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "sum(redis_db_keys{namespace=\"cache\"}) or vector(0)",
+              "legendFormat": "Keys",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": { "mode": "palette-classic" },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "purple", "value": null }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+          "id": 6,
+          "title": "Commands Rate (ops/sec)",
+          "type": "timeseries",
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "sum(rate(redis_commands_total{namespace=\"cache\"}[1m])) by (cmd)",
+              "legendFormat": "{{ cmd }}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "smooth"
+              },
+              "unit": "ops"
+            }
+          }
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+          "id": 7,
+          "title": "Keyspace Hits vs Misses",
+          "type": "timeseries",
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "sum(rate(redis_keyspace_hits_total{namespace=\"cache\"}[1m])) or vector(0)",
+              "legendFormat": "Hits/sec",
+              "refId": "A"
+            },
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "sum(rate(redis_keyspace_misses_total{namespace=\"cache\"}[1m])) or vector(0)",
+              "legendFormat": "Misses/sec",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "smooth"
+              },
+              "unit": "ops"
+            }
+          }
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+          "id": 8,
+          "title": "Memory Usage vs Max Limit",
+          "type": "timeseries",
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "redis_memory_used_bytes{namespace=\"cache\"}",
+              "legendFormat": "Used Memory",
+              "refId": "A"
+            },
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "redis_memory_max_bytes{namespace=\"cache\"} > 0",
+              "legendFormat": "Max Memory Limit",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "smooth"
+              }
+            }
+          }
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+          "id": 9,
+          "title": "Expired & Evicted Keys",
+          "type": "timeseries",
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "sum(rate(redis_expired_keys_total{namespace=\"cache\"}[1m])) or vector(0)",
+              "legendFormat": "Expired keys/sec (TTL)",
+              "refId": "A"
+            },
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "sum(rate(redis_evicted_keys_total{namespace=\"cache\"}[1m])) or vector(0)",
+              "legendFormat": "Evicted keys/sec (OOM)",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ops",
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "smooth"
+              }
+            }
+          }
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": 20 },
+          "id": 10,
+          "title": "Application Cache Performance (tasks-api)",
+          "type": "timeseries",
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "sum(rate(redis_cache_hits_total[1m])) or vector(0)",
+              "legendFormat": "App Cache Hits / sec",
+              "refId": "A"
+            },
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "sum(rate(redis_cache_misses_total[1m])) or vector(0)",
+              "legendFormat": "App Cache Misses / sec",
+              "refId": "B"
+            },
+            {
+              "datasource": { "type": "prometheus", "uid": "prometheus" },
+              "expr": "sum(rate(redis_cache_errors_total[1m])) or vector(0)",
+              "legendFormat": "App Cache Failures (Bypass) / sec",
+              "refId": "C"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ops",
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "smooth"
+              }
+            }
+          }
+        }
+      ],
+      "refresh": "10s",
+      "schemaVersion": 39,
+      "style": "dark",
+      "tags": ["redis", "cache", "devops-practice"],
+      "time": {
+        "from": "now-30m",
+        "to": "now"
+      },
+      "title": "Redis Cache & Performance",
+      "uid": "redis-cache-overview"
+    }
