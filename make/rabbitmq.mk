@@ -22,9 +22,9 @@ test-rabbitmq: ## Test RabbitMQ pod health, queue list, and prometheus metrics
 	@echo "RabbitMQ healthy and monitored"
 
 test-queue: ## Practical drill: scale worker to 0, create 20 tasks, verify queue depth, scale worker to 1, verify completed
-	@echo "Step 1: Scaling tasks-worker to 0..."
-	kubectl scale deploy tasks-worker -n application --replicas=0
-	kubectl rollout status deploy/tasks-worker -n application --timeout=60s
+	@echo "Step 1: Scaling tasks-api-worker to 0..."
+	kubectl scale deploy tasks-api-worker -n application --replicas=0
+	kubectl rollout status deploy/tasks-api-worker -n application --timeout=60s
 	@echo "Step 2: Publishing 20 tasks to API..."
 	@for i in $$(seq 1 20); do \
 		curl -sf -X POST -H "Host: api.local" -H "Content-Type: application/json" \
@@ -36,9 +36,9 @@ test-queue: ## Practical drill: scale worker to 0, create 20 tasks, verify queue
 	echo "Messages in queue 'tasks': $$COUNT" && \
 	[ "$$COUNT" -ge 20 ] || { echo "FAIL: Expected at least 20 messages in queue, found $$COUNT"; exit 1; }
 	@echo "Queue depth verified (>= 20 messages accumulated)!"
-	@echo "Step 4: Starting tasks-worker (scaling to 1)..."
-	kubectl scale deploy tasks-worker -n application --replicas=1
-	kubectl rollout status deploy/tasks-worker -n application --timeout=60s
+	@echo "Step 4: Starting tasks-api-worker (scaling to 1)..."
+	kubectl scale deploy tasks-api-worker -n application --replicas=1
+	kubectl rollout status deploy/tasks-api-worker -n application --timeout=60s
 	@echo "Waiting for worker to consume messages..."
 	@for i in $$(seq 1 40); do \
 		REMAINING=$$(kubectl exec -n messaging rabbitmq-0 -c rabbitmq -- rabbitmqctl list_queues name messages --no-table-headers 2>/dev/null | grep "^tasks" | awk '{print $$2}') ; \
