@@ -33,6 +33,15 @@ async def test_unknown_path_is_not_a_metric_label(client: httpx.AsyncClient) -> 
     assert "does-not-exist" not in body
 
 
+async def test_non_standard_method_is_bucketed_as_other(client: httpx.AsyncClient) -> None:
+    await client.request("PURGE-ME-1234", "/tasks")
+
+    body = (await client.get("/metrics")).text
+
+    assert 'method="OTHER"' in body
+    assert "PURGE-ME-1234" not in body
+
+
 async def test_access_log_has_request_fields(
     client: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
 ) -> None:

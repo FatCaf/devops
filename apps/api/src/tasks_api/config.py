@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 
 class ConfigError(RuntimeError):
@@ -67,12 +68,32 @@ class RabbitMQSettings:
     password: Credential
     queue_name: str
     timeout: float
+    delivery_limit: int
+    reconnect_backoff: float
     enabled: bool
 
+    @property
+    def dead_letter_exchange(self) -> str:
+        return f"{self.queue_name}.dlx"
+
+    @property
+    def dead_letter_queue(self) -> str:
+        return f"{self.queue_name}.dlq"
+
     def get_url(self) -> str:
-        u = self.user.resolve()
-        p = self.password.resolve()
-        return f"amqp://{u}:{p}@{self.host}:{self.port}/"
+        user = quote(self.user.resolve(), safe="")
+        password = quote(self.password.resolve(), safe="")
+        return f"amqp://{user}:{password}@{self.host}:{self.port}/"
+
+
+@dataclass(frozen=True)
+class WorkerSettings:
+    work_seconds: float
+    retry_delay_seconds: float
+    shutdown_timeout_seconds: float
+    sweep_interval_seconds: float
+    stale_pending_seconds: float
+    sweep_batch_size: int
 
 
 @dataclass(frozen=True)
@@ -177,9 +198,22 @@ def load_rabbitmq_settings(env: Mapping[str, str]) -> RabbitMQSettings:
         port=_number(env, "RABBITMQ_PORT", 5672, int),
         user=user,
         password=password,
-        queue_name=env.get("RABBITMQ_QUEUE", "").strip() or "tasks",
+        queue_name=env.get("RABBITMQ_QUEUE", "").strip() or "tasks.work",
         timeout=_number(env, "RABBITMQ_TIMEOUT", 5.0, float),
+        delivery_limit=_number(env, "RABBITMQ_DELIVERY_LIMIT", 5, int),
+        reconnect_backoff=_number(env, "RABBITMQ_RECONNECT_BACKOFF", 10.0, float),
         enabled=enabled,
+    )
+
+
+def load_worker_settings(env: Mapping[str, str]) -> WorkerSettings:
+    return WorkerSettings(
+        work_seconds=_number(env, "WORKER_WORK_SECONDS", 1.0, float),
+        retry_delay_seconds=_number(env, "WORKER_RETRY_DELAY_SECONDS", 2.0, float),
+        shutdown_timeout_seconds=_number(env, "WORKER_SHUTDOWN_TIMEOUT_SECONDS", 20.0, float),
+        sweep_interval_seconds=_number(env, "WORKER_SWEEP_INTERVAL_SECONDS", 60.0, float),
+        stale_pending_seconds=_number(env, "WORKER_STALE_PENDING_SECONDS", 120.0, float),
+        sweep_batch_size=_number(env, "WORKER_SWEEP_BATCH_SIZE", 100, int),
     )
 
 

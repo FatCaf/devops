@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -29,8 +29,13 @@ CREATE_TASK_SQL = (
     "INSERT INTO tasks (title, status) VALUES (%s, 'pending') "
     "RETURNING id, title, status, created_at"
 )
-UPDATE_TASK_STATUS_SQL = (
-    "UPDATE tasks SET status = %s WHERE id = %s RETURNING id, title, status, created_at"
+TRANSITION_TASK_STATUS_SQL = (
+    "UPDATE tasks SET status = %s WHERE id = %s AND status = ANY(%s) "
+    "RETURNING id, title, status, created_at"
+)
+STALE_PENDING_TASK_IDS_SQL = (
+    "SELECT id FROM tasks WHERE status = 'pending' "
+    "AND created_at < now() - make_interval(secs => %s) ORDER BY id LIMIT %s"
 )
 DELETE_TASK_SQL = "DELETE FROM tasks WHERE id = %s"
 
@@ -181,13 +186,27 @@ class PostgresTaskRepository:
 
         return await run_with_retry(insert, self.write_attempts)
 
-    async def update_task_status(self, task_id: int, status: str) -> Task | None:
+    async def transition_task_status(
+        self, task_id: int, from_statuses: Sequence[str], to_status: str
+    ) -> Task | None:
         async def update() -> Task | None:
             async with task_cursor(self.database.write_pool) as cursor:
-                await cursor.execute(UPDATE_TASK_STATUS_SQL, (status, task_id))
+                await cursor.execute(
+                    TRANSITION_TASK_STATUS_SQL, (to_status, task_id, list(from_statuses))
+                )
                 return await cursor.fetchone()
 
         return await run_with_retry(update, self.write_attempts)
+
+    async def list_stale_pending_task_ids(self, older_than_seconds: float, limit: int) -> list[int]:
+        async def fetch() -> list[int]:
+            async with self.database.write_pool.connection() as connection:
+                cursor = await connection.execute(
+                    STALE_PENDING_TASK_IDS_SQL, (older_than_seconds, limit)
+                )
+                return [row[0] for row in await cursor.fetchall()]
+
+        return await run_with_retry(fetch, self.read_attempts)
 
     async def delete_task(self, task_id: int) -> bool:
         async def delete() -> bool:

@@ -1,152 +1,206 @@
-import json
-from collections.abc import Sequence
-
 import httpx
 import pytest
 from fastapi import FastAPI
+from prometheus_client import CollectorRegistry
 
-from tasks_api.cache import CacheService, CacheUnavailableError
+from tasks_api.cache import CacheService, list_key, task_key
 from tasks_api.config import RedisSettings
-from tasks_api.models import Task
+from tasks_api.metrics import CacheMetrics
+from tasks_api.repository import ReadSource
 from tasks_api.routes import get_cache
-from tests.conftest import FakeRepository
+from tests.conftest import FIXED_TIME, FakeRepository
+from tests.fake_redis import FakeRedis
+
+REDIS_SETTINGS = RedisSettings(
+    host="localhost",
+    port=6379,
+    password=None,
+    ttl_seconds=60,
+    timeout=0.5,
+    enabled=True,
+)
 
 
-class FakeCache(CacheService):
-    def __init__(self, should_fail: bool = False) -> None:
-        settings = RedisSettings(
-            host="localhost",
-            port=6379,
-            password=None,
-            ttl_seconds=60,
-            timeout=0.5,
-            enabled=True,
-        )
-        super().__init__(settings, metrics=None)
-        self.storage: dict[str, str] = {}
-        self.should_fail = should_fail
-        self.is_connected = True
-
-    @property
-    def is_enabled(self) -> bool:
-        return True
-
-    async def get_task(self, task_id: int) -> Task | None:
-        if self.should_fail:
-            raise CacheUnavailableError("Redis is down")
-        raw = self.storage.get(f"task:{task_id}")
-        return Task.model_validate_json(raw) if raw else None
-
-    async def set_task(self, task: Task) -> None:
-        if self.should_fail:
-            return
-        self.storage[f"task:{task.id}"] = task.model_dump_json()
-
-    async def get_tasks_list(self, limit: int, offset: int) -> list[Task] | None:
-        if self.should_fail:
-            raise CacheUnavailableError("Redis is down")
-        raw = self.storage.get(f"tasks:list:{limit}:{offset}")
-        if not raw:
-            return None
-        return [Task.model_validate(item) for item in json.loads(raw)]
-
-    async def set_tasks_list(self, limit: int, offset: int, tasks: Sequence[Task]) -> None:
-        if self.should_fail:
-            return
-        self.storage[f"tasks:list:{limit}:{offset}"] = json.dumps(
-            [task.model_dump(mode="json") for task in tasks]
-        )
-
-    async def invalidate(self, task_id: int | None = None) -> None:
-        if self.should_fail:
-            return
-        if task_id is not None:
-            self.storage.pop(f"task:{task_id}", None)
-        keys_to_del = [k for k in self.storage if k.startswith("tasks:list:")]
-        for k in keys_to_del:
-            self.storage.pop(k, None)
+def build_cache(client: FakeRedis, metrics: CacheMetrics | None = None) -> CacheService:
+    return CacheService(REDIS_SETTINGS, metrics=metrics, client=client)
 
 
 @pytest.fixture
-def fake_cache() -> FakeCache:
-    return FakeCache()
+def redis_client() -> FakeRedis:
+    return FakeRedis()
 
 
-async def test_cache_miss_then_hit(
-    app: FastAPI, client: httpx.AsyncClient, repository: FakeRepository, fake_cache: FakeCache
-) -> None:
-    app.dependency_overrides[get_cache] = lambda: fake_cache
+@pytest.fixture
+def cache(app: FastAPI, redis_client: FakeRedis) -> CacheService:
+    service = build_cache(redis_client)
+    app.dependency_overrides[get_cache] = lambda: service
+    return service
+
+
+@pytest.mark.usefixtures("cache")
+async def test_cache_miss_then_hit(client: httpx.AsyncClient, repository: FakeRepository) -> None:
     task = await repository.create_task("Test Cache")
 
-    # 1. First request -> MISS
-    resp1 = await client.get(f"/tasks/{task.id}")
-    assert resp1.status_code == 200
-    assert resp1.headers["X-Cache"] == "MISS"
-    assert resp1.json()["title"] == "Test Cache"
+    first = await client.get(f"/tasks/{task.id}")
+    second = await client.get(f"/tasks/{task.id}")
 
-    # 2. Second request -> HIT
-    resp2 = await client.get(f"/tasks/{task.id}")
-    assert resp2.status_code == 200
-    assert resp2.headers["X-Cache"] == "HIT"
-    assert resp2.json()["title"] == "Test Cache"
+    assert first.status_code == 200
+    assert first.headers["X-Cache"] == "MISS"
+    assert second.headers["X-Cache"] == "HIT"
+    assert second.json()["title"] == "Test Cache"
 
 
+@pytest.mark.usefixtures("cache")
 async def test_tasks_list_cache_miss_then_hit(
-    app: FastAPI, client: httpx.AsyncClient, repository: FakeRepository, fake_cache: FakeCache
+    client: httpx.AsyncClient, repository: FakeRepository
 ) -> None:
-    app.dependency_overrides[get_cache] = lambda: fake_cache
     await repository.create_task("Task 1")
 
-    # 1. First request -> MISS
-    resp1 = await client.get("/tasks")
-    assert resp1.status_code == 200
-    assert resp1.headers["X-Cache"] == "MISS"
-    assert len(resp1.json()) == 1
+    first = await client.get("/tasks")
+    second = await client.get("/tasks")
 
-    # 2. Second request -> HIT
-    resp2 = await client.get("/tasks")
-    assert resp2.status_code == 200
-    assert resp2.headers["X-Cache"] == "HIT"
-    assert len(resp2.json()) == 1
+    assert first.headers["X-Cache"] == "MISS"
+    assert second.headers["X-Cache"] == "HIT"
+    assert len(second.json()) == 1
 
 
-async def test_cache_invalidation_on_create(
-    app: FastAPI, client: httpx.AsyncClient, repository: FakeRepository, fake_cache: FakeCache
+@pytest.mark.usefixtures("cache")
+async def test_cache_miss_reads_primary_to_avoid_caching_replica_lag(
+    client: httpx.AsyncClient, repository: FakeRepository
 ) -> None:
-    app.dependency_overrides[get_cache] = lambda: fake_cache
+    task = await repository.create_task("Fresh")
+
+    await client.get(f"/tasks/{task.id}")
+    await client.get("/tasks")
+
+    assert repository.read_sources == [ReadSource.PRIMARY, ReadSource.PRIMARY]
+
+
+@pytest.mark.usefixtures("cache")
+async def test_cache_invalidation_on_create(
+    client: httpx.AsyncClient, repository: FakeRepository
+) -> None:
     await repository.create_task("Initial Task")
+    await client.get("/tasks")
+    assert (await client.get("/tasks")).headers["X-Cache"] == "HIT"
 
-    # Warm cache
-    r1 = await client.get("/tasks")
-    assert r1.headers["X-Cache"] == "MISS"
-    r2 = await client.get("/tasks")
-    assert r2.headers["X-Cache"] == "HIT"
+    create_response = await client.post("/tasks", json={"title": "New Task"})
+    after_create = await client.get("/tasks")
 
-    # Create new task -> should invalidate list cache
-    create_resp = await client.post("/tasks", json={"title": "New Task"})
-    assert create_resp.status_code == 201
-
-    # Next list request must be MISS with updated tasks
-    r3 = await client.get("/tasks")
-    assert r3.headers["X-Cache"] == "MISS"
-    assert len(r3.json()) == 2
+    assert create_response.status_code == 201
+    assert after_create.headers["X-Cache"] == "MISS"
+    assert len(after_create.json()) == 2
 
 
 async def test_graceful_fallback_when_cache_fails(
     app: FastAPI, client: httpx.AsyncClient, repository: FakeRepository
 ) -> None:
-    failing_cache = FakeCache(should_fail=True)
+    failing_cache = build_cache(FakeRedis(failing=True))
     app.dependency_overrides[get_cache] = lambda: failing_cache
     task = await repository.create_task("Fallback Task")
 
-    # Single task endpoint
     response = await client.get(f"/tasks/{task.id}")
+    list_response = await client.get("/tasks")
+
     assert response.status_code == 200
     assert response.headers["X-Cache"] == "BYPASS"
-    assert response.json()["title"] == "Fallback Task"
-
-    # Tasks list endpoint
-    list_response = await client.get("/tasks")
-    assert list_response.status_code == 200
     assert list_response.headers["X-Cache"] == "BYPASS"
     assert len(list_response.json()) == 1
+
+
+@pytest.mark.parametrize("corrupt_value", ["not-json", '{"generation": "0", "data": {}}', "[]"])
+async def test_corrupt_task_entry_is_a_miss_and_is_evicted(
+    client: httpx.AsyncClient,
+    repository: FakeRepository,
+    redis_client: FakeRedis,
+    cache: CacheService,
+    corrupt_value: str,
+) -> None:
+    task = await repository.create_task("Survives corruption")
+    redis_client.storage[task_key(task.id)] = corrupt_value
+
+    response = await client.get(f"/tasks/{task.id}")
+
+    assert response.status_code == 200
+    assert response.headers["X-Cache"] == "MISS"
+    assert response.json()["title"] == "Survives corruption"
+    assert (await cache.get_task(task.id)).value is not None
+
+
+async def test_corrupt_list_entry_is_a_miss(
+    client: httpx.AsyncClient,
+    repository: FakeRepository,
+    redis_client: FakeRedis,
+    cache: CacheService,
+) -> None:
+    await repository.create_task("Listed")
+    redis_client.storage[list_key(50, 0)] = "{broken"
+
+    response = await client.get("/tasks")
+
+    assert response.status_code == 200
+    assert response.headers["X-Cache"] == "MISS"
+    assert len(response.json()) == 1
+
+
+async def test_corrupt_entry_records_error_metric(redis_client: FakeRedis) -> None:
+    registry = CollectorRegistry()
+    cache = build_cache(redis_client, CacheMetrics(registry))
+    redis_client.storage[task_key(7)] = "not-json"
+
+    lookup = await cache.get_task(7)
+
+    assert lookup.value is None
+    assert task_key(7) not in redis_client.storage
+    assert registry.get_sample_value("redis_cache_errors_total", {"operation": "decode"}) == 1.0
+
+
+async def test_stale_write_after_invalidation_is_never_served(redis_client: FakeRedis) -> None:
+    cache = build_cache(redis_client)
+    repository = FakeRepository()
+    task = await repository.create_task("About to be deleted")
+
+    lookup = await cache.get_task(task.id)
+    await cache.invalidate(task_id=task.id)
+    await cache.set_task(task, lookup.generation)
+
+    assert (await cache.get_task(task.id)).value is None
+
+
+async def test_stale_list_write_after_invalidation_is_never_served(
+    redis_client: FakeRedis,
+) -> None:
+    cache = build_cache(redis_client)
+    repository = FakeRepository()
+    tasks = [await repository.create_task("old")]
+
+    lookup = await cache.get_tasks_list(limit=50, offset=0)
+    await cache.invalidate()
+    await cache.set_tasks_list(limit=50, offset=0, tasks=tasks, generation=lookup.generation)
+
+    assert (await cache.get_tasks_list(limit=50, offset=0)).value is None
+
+
+async def test_invalidate_keeps_generation_keys(redis_client: FakeRedis) -> None:
+    cache = build_cache(redis_client)
+
+    await cache.invalidate(task_id=3)
+    await cache.invalidate(task_id=3)
+
+    generations = {key: value for key, value in redis_client.storage.items() if "generation" in key}
+    assert set(generations.values()) == {"2"}
+    assert all(redis_client.expirations[key] > 0 for key in generations)
+
+
+async def test_fresh_write_is_served(redis_client: FakeRedis) -> None:
+    cache = build_cache(redis_client)
+    repository = FakeRepository()
+    task = await repository.create_task("Fresh")
+    await cache.invalidate(task_id=task.id)
+
+    lookup = await cache.get_task(task.id)
+    await cache.set_task(task, lookup.generation)
+
+    cached = (await cache.get_task(task.id)).value
+    assert cached is not None
+    assert cached.created_at == FIXED_TIME

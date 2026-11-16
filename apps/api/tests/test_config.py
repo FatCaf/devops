@@ -2,7 +2,14 @@ from pathlib import Path
 
 import pytest
 
-from tasks_api.config import ConfigError, Credential, load_database_settings, load_log_level
+from tasks_api.config import (
+    ConfigError,
+    Credential,
+    load_database_settings,
+    load_log_level,
+    load_rabbitmq_settings,
+    load_worker_settings,
+)
 from tasks_api.database import build_conninfo, credentials_provider
 
 BASE_ENV = {
@@ -104,3 +111,28 @@ def test_credentials_provider_reads_rotated_secret(tmp_path: Path) -> None:
 def test_log_level_defaults_to_info() -> None:
     assert load_log_level({}) == "INFO"
     assert load_log_level({"LOG_LEVEL": "debug"}) == "DEBUG"
+
+
+def test_rabbitmq_url_encodes_credentials() -> None:
+    settings = load_rabbitmq_settings(
+        {"RABBITMQ_HOST": "mq", "RABBITMQ_USER": "app@x", "RABBITMQ_PASSWORD": "p@ss/w:rd#?%"}
+    )
+
+    assert settings.get_url() == "amqp://app%40x:p%40ss%2Fw%3Ard%23%3F%25@mq:5672/"
+
+
+def test_rabbitmq_defaults_use_dedicated_work_queue() -> None:
+    settings = load_rabbitmq_settings({})
+
+    assert settings.enabled is False
+    assert settings.queue_name == "tasks.work"
+    assert settings.delivery_limit == 5
+
+
+def test_worker_settings_defaults_and_overrides() -> None:
+    defaults = load_worker_settings({})
+    custom = load_worker_settings({"WORKER_STALE_PENDING_SECONDS": "30"})
+
+    assert defaults.shutdown_timeout_seconds < 30
+    assert defaults.stale_pending_seconds == 120
+    assert custom.stale_pending_seconds == 30

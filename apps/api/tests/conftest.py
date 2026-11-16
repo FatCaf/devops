@@ -1,6 +1,6 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -43,14 +43,26 @@ class FakeRepository:
         self.next_id += 1
         return task
 
-    async def update_task_status(self, task_id: int, status: str) -> Task | None:
+    async def transition_task_status(
+        self, task_id: int, from_statuses: Sequence[str], to_status: str
+    ) -> Task | None:
         self._ensure_available()
         task = self.tasks.get(task_id)
-        if task is None:
+        if task is None or task.status not in from_statuses:
             return None
-        updated = Task(id=task.id, title=task.title, status=status, created_at=task.created_at)
+        updated = task.model_copy(update={"status": to_status})
         self.tasks[task_id] = updated
         return updated
+
+    async def list_stale_pending_task_ids(self, older_than_seconds: float, limit: int) -> list[int]:
+        self._ensure_available()
+        cutoff = datetime.now(UTC) - timedelta(seconds=older_than_seconds)
+        stale = [
+            task.id
+            for task in sorted(self.tasks.values(), key=lambda task: task.id)
+            if task.status == "pending" and task.created_at < cutoff
+        ]
+        return stale[:limit]
 
     async def delete_task(self, task_id: int) -> bool:
         self._ensure_available()

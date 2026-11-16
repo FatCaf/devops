@@ -1,33 +1,89 @@
 import json
 import logging
+import time
+from collections.abc import Callable
 
 import aio_pika
+from aio_pika.abc import AbstractChannel, AbstractQueue
 
 from tasks_api.config import RabbitMQSettings
 
 logger = logging.getLogger("tasks_api.queue")
 
 
+def task_queue_arguments(settings: RabbitMQSettings) -> dict[str, str | int]:
+    return {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": settings.delivery_limit,
+        "x-dead-letter-exchange": settings.dead_letter_exchange,
+        "x-dead-letter-routing-key": settings.dead_letter_queue,
+    }
+
+
+async def declare_task_topology(
+    channel: AbstractChannel, settings: RabbitMQSettings
+) -> AbstractQueue:
+    dead_letter_exchange = await channel.declare_exchange(
+        settings.dead_letter_exchange, aio_pika.ExchangeType.DIRECT, durable=True
+    )
+    dead_letter_queue = await channel.declare_queue(
+        settings.dead_letter_queue, durable=True, arguments={"x-queue-type": "quorum"}
+    )
+    await dead_letter_queue.bind(dead_letter_exchange, routing_key=settings.dead_letter_queue)
+    return await channel.declare_queue(
+        settings.queue_name, durable=True, arguments=task_queue_arguments(settings)
+    )
+
+
+def build_task_message(task_id: int) -> aio_pika.Message:
+    return aio_pika.Message(
+        body=json.dumps({"task_id": task_id}).encode("utf-8"),
+        delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+        content_type="application/json",
+    )
+
+
+def decode_task_id(body: bytes) -> int | None:
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    task_id = payload.get("task_id")
+    if isinstance(task_id, bool) or not isinstance(task_id, int) or task_id < 1:
+        return None
+    return task_id
+
+
 class RabbitMQPublisher:
-    def __init__(self, settings: RabbitMQSettings) -> None:
+    def __init__(
+        self, settings: RabbitMQSettings, clock: Callable[[], float] = time.monotonic
+    ) -> None:
         self.settings = settings
+        self.clock = clock
         self._connection: aio_pika.abc.AbstractRobustConnection | None = None
         self._channel: aio_pika.abc.AbstractRobustChannel | None = None
-        self._queue: aio_pika.abc.AbstractRobustQueue | None = None
+        self._retry_not_before = 0.0
 
     @property
     def is_enabled(self) -> bool:
         return self.settings.enabled
+
+    @property
+    def _in_backoff(self) -> bool:
+        return self.clock() < self._retry_not_before
 
     async def open(self) -> None:
         if not self.is_enabled:
             logger.info("rabbitmq publisher disabled")
             return
         try:
-            url = self.settings.get_url()
-            self._connection = await aio_pika.connect_robust(url, timeout=self.settings.timeout)
+            self._connection = await aio_pika.connect_robust(
+                self.settings.get_url(), timeout=self.settings.timeout
+            )
             self._channel = await self._connection.channel()
-            self._queue = await self._channel.declare_queue(self.settings.queue_name, durable=True)
+            await declare_task_topology(self._channel, self.settings)
             logger.info(
                 "connected to rabbitmq at %s:%s, queue '%s' ready",
                 self.settings.host,
@@ -35,38 +91,50 @@ class RabbitMQPublisher:
                 self.settings.queue_name,
             )
         except Exception as error:
-            logger.warning("could not connect to rabbitmq at startup: %s", error)
+            self._retry_not_before = self.clock() + self.settings.reconnect_backoff
+            logger.warning("could not connect to rabbitmq: %s", type(error).__name__)
+            await self._reset_connection()
 
     async def close(self) -> None:
-        if self._channel is not None and not self._channel.is_closed:
-            await self._channel.close()
-            self._channel = None
-        if self._connection is not None and not self._connection.is_closed:
-            await self._connection.close()
-            self._connection = None
+        channel, connection = self._channel, self._connection
+        self._channel = None
+        self._connection = None
+        if channel is not None and not channel.is_closed:
+            await channel.close()
+        if connection is not None and not connection.is_closed:
+            await connection.close()
 
-    async def publish_task(self, task_id: int, title: str) -> bool:
+    async def _reset_connection(self) -> None:
+        try:
+            await self.close()
+        except Exception as error:
+            logger.warning("error while closing rabbitmq connection: %s", type(error).__name__)
+
+    async def _ensure_channel(self) -> aio_pika.abc.AbstractRobustChannel | None:
+        if self._channel is not None and not self._channel.is_closed:
+            return self._channel
+        if self._in_backoff:
+            return None
+        await self.open()
+        return self._channel
+
+    async def publish_task(self, task_id: int) -> bool:
         if not self.is_enabled:
             return False
         try:
-            if self._channel is None or self._channel.is_closed:
-                await self.open()
-            if self._channel is None:
-                logger.warning("rabbitmq channel not available for publishing task %s", task_id)
+            channel = await self._ensure_channel()
+            if channel is None:
+                logger.warning("rabbitmq unavailable, task %s left for the pending sweep", task_id)
                 return False
-
-            payload = json.dumps({"task_id": task_id, "title": title}).encode("utf-8")
-            message = aio_pika.Message(
-                body=payload,
-                delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
-                content_type="application/json",
-            )
-            await self._channel.default_exchange.publish(
-                message,
+            await channel.default_exchange.publish(
+                build_task_message(task_id),
                 routing_key=self.settings.queue_name,
+                timeout=self.settings.timeout,
             )
-            logger.info("task %s published to queue '%s'", task_id, self.settings.queue_name)
-            return True
         except Exception as error:
-            logger.error("failed to publish task %s to rabbitmq: %s", task_id, error)
+            self._retry_not_before = self.clock() + self.settings.reconnect_backoff
+            logger.error("failed to publish task %s: %s", task_id, type(error).__name__)
+            await self._reset_connection()
             return False
+        logger.info("task %s published to queue '%s'", task_id, self.settings.queue_name)
+        return True

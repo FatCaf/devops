@@ -7,12 +7,22 @@ from psycopg_pool import AsyncConnectionPool
 
 LATENCY_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
 
+STANDARD_HTTP_METHODS = frozenset(
+    {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"}
+)
+OTHER_METHOD = "OTHER"
+
 POOL_GAUGES = {
     "pool_size": "Connections currently managed by the pool",
     "pool_available": "Idle connections ready to be handed out",
     "requests_waiting": "Clients waiting for a connection",
     "pool_max": "Configured maximum pool size",
 }
+
+
+def bounded_method(method: str) -> str:
+    normalized = method.upper()
+    return normalized if normalized in STANDARD_HTTP_METHODS else OTHER_METHOD
 
 
 class HttpMetrics:
@@ -32,7 +42,7 @@ class HttpMetrics:
         )
 
     def observe(self, method: str, route: str, status: int, duration_seconds: float) -> None:
-        labels = {"method": method, "route": route, "status": str(status)}
+        labels = {"method": bounded_method(method), "route": route, "status": str(status)}
         self.requests.labels(**labels).inc()
         self.latency.labels(**labels).observe(duration_seconds)
 

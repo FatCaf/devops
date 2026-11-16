@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from enum import StrEnum
 from typing import Protocol
 
@@ -20,7 +21,13 @@ class TaskRepository(Protocol):
 
     async def create_task(self, title: str) -> Task: ...
 
-    async def update_task_status(self, task_id: int, status: str) -> Task | None: ...
+    async def transition_task_status(
+        self, task_id: int, from_statuses: Sequence[str], to_status: str
+    ) -> Task | None: ...
+
+    async def list_stale_pending_task_ids(
+        self, older_than_seconds: float, limit: int
+    ) -> list[int]: ...
 
     async def delete_task(self, task_id: int) -> bool: ...
 
