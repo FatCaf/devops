@@ -24,15 +24,15 @@ test-redis: ## Test Redis pod health, exporter metrics, and network policies
 test-cache: ## Test Cache-Aside behavior (MISS on first GET, HIT on second GET)
 	@echo "Creating test task for cache drill..."
 	@TASK_ID=$$(curl -sf -X POST -H "Host: api.local" -H "Content-Type: application/json" \
-		-d '{"title":"Cache Drill Task","description":"Testing Cache-Aside pattern"}' \
+		-d '{"title":"Cache Drill Task"}' \
 		http://127.0.0.1/tasks | jq -r .id) && \
 	echo "Created task ID: $$TASK_ID" && \
 	echo "Step 1: First GET (expecting X-Cache: MISS)..." && \
-	FIRST_HEADER=$$(curl -sI -H "Host: api.local" http://127.0.0.1/tasks/$$TASK_ID | grep -i "x-cache:" | tr -d '\r') && \
+	FIRST_HEADER=$$(curl -s -o /dev/null -D - -H "Host: api.local" http://127.0.0.1/tasks/$$TASK_ID | grep -i "x-cache:" | tr -d '\r') && \
 	echo "$$FIRST_HEADER" && \
 	echo "$$FIRST_HEADER" | grep -qi "MISS" || { echo "FAIL: First request did not return MISS"; exit 1; } && \
 	echo "Step 2: Second GET (expecting X-Cache: HIT)..." && \
-	SECOND_HEADER=$$(curl -sI -H "Host: api.local" http://127.0.0.1/tasks/$$TASK_ID | grep -i "x-cache:" | tr -d '\r') && \
+	SECOND_HEADER=$$(curl -s -o /dev/null -D - -H "Host: api.local" http://127.0.0.1/tasks/$$TASK_ID | grep -i "x-cache:" | tr -d '\r') && \
 	echo "$$SECOND_HEADER" && \
 	echo "$$SECOND_HEADER" | grep -qi "HIT" || { echo "FAIL: Second request did not return HIT"; exit 1; } && \
 	echo "SUCCESS: Cache-Aside pattern verified (MISS -> HIT)!"

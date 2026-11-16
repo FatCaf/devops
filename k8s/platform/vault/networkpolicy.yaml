@@ -23,14 +23,16 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # 1. Tasks API pods (Vault Agent injects dynamic database creds)
+    # 1. Tasks API and worker pods (Vault Agent injects dynamic database creds)
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: application
           podSelector:
-            matchLabels:
-              app.kubernetes.io/name: tasks-api
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [tasks-api, tasks-worker]
       ports:
         - protocol: TCP
           port: 8200

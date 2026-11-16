@@ -4,8 +4,9 @@ kind: Deployment
 metadata:
   name: {{ include "tasks-api.fullname" . }}-worker
   labels:
-    {{- include "tasks-api.labels" . | nindent 4 }}
-    app.kubernetes.io/component: worker
+    {{- include "tasks-api.workerLabels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
 spec:
   replicas: {{ .Values.worker.replicaCount }}
   strategy:
@@ -15,13 +16,11 @@ spec:
       maxUnavailable: 0
   selector:
     matchLabels:
-      {{- include "tasks-api.selectorLabels" . | nindent 6 }}
-      app.kubernetes.io/component: worker
+      {{- include "tasks-api.workerSelectorLabels" . | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "tasks-api.selectorLabels" . | nindent 8 }}
-        app.kubernetes.io/component: worker
+        {{- include "tasks-api.workerSelectorLabels" . | nindent 8 }}
       annotations:
         {{- if .Values.vault.enabled }}
         vault.hashicorp.com/agent-inject: "true"
@@ -41,6 +40,14 @@ spec:
         vault.hashicorp.com/agent-inject-perms-database: "0400"
         vault.hashicorp.com/agent-inject-command-database: |
           sh -c 'head -n 1 /vault/secrets/database > /vault/secrets/db-username.tmp && mv -f /vault/secrets/db-username.tmp /vault/secrets/db-username && sed -n "2p" /vault/secrets/database > /vault/secrets/db-password.tmp && mv -f /vault/secrets/db-password.tmp /vault/secrets/db-password'
+        {{- if .Values.redis.enabled }}
+        vault.hashicorp.com/agent-inject-secret-redis: {{ .Values.vault.redisSecretPath | quote }}
+        vault.hashicorp.com/agent-inject-template-redis: |
+          {{`{{- with secret "`}}{{ .Values.vault.redisSecretPath }}{{`" -}}`}}
+          {{`{{ .Data.data.password }}`}}
+          {{`{{- end -}}`}}
+        vault.hashicorp.com/agent-inject-perms-redis: "0400"
+        {{- end }}
         {{- if .Values.rabbitmq.enabled }}
         vault.hashicorp.com/agent-inject-secret-rabbitmq: {{ .Values.vault.rabbitmqSecretPath | quote }}
         vault.hashicorp.com/agent-inject-template-rabbitmq: |
@@ -99,6 +106,20 @@ spec:
               value: "/vault/secrets/db-password"
             - name: DB_POOL_MAX_LIFETIME
               value: {{ .Values.database.poolMaxLifetime | quote }}
+            - name: WORKER_SHUTDOWN_TIMEOUT_SECONDS
+              value: {{ .Values.worker.shutdownTimeoutSeconds | quote }}
+            - name: WORKER_STALE_PENDING_SECONDS
+              value: {{ .Values.worker.stalePendingSeconds | quote }}
+            - name: WORKER_SWEEP_INTERVAL_SECONDS
+              value: {{ .Values.worker.sweepIntervalSeconds | quote }}
+            {{- if .Values.redis.enabled }}
+            - name: REDIS_HOST
+              value: {{ .Values.redis.host | quote }}
+            - name: REDIS_PORT
+              value: {{ .Values.redis.port | quote }}
+            - name: REDIS_PASSWORD_FILE
+              value: "/vault/secrets/redis"
+            {{- end }}
             {{- if .Values.rabbitmq.enabled }}
             - name: RABBITMQ_HOST
               value: {{ .Values.rabbitmq.host | quote }}
@@ -106,6 +127,8 @@ spec:
               value: {{ .Values.rabbitmq.port | quote }}
             - name: RABBITMQ_QUEUE
               value: {{ .Values.rabbitmq.queue | quote }}
+            - name: RABBITMQ_DELIVERY_LIMIT
+              value: {{ .Values.rabbitmq.deliveryLimit | quote }}
             - name: RABBITMQ_USER_FILE
               value: "/vault/secrets/rabbitmq-username"
             - name: RABBITMQ_PASSWORD_FILE
@@ -116,7 +139,7 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: {{ .Values.worker.terminationGracePeriodSeconds }}
       volumes:
         - name: tmp
           emptyDir:

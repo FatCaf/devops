@@ -118,6 +118,8 @@ spec:
               value: {{ .Values.rabbitmq.port | quote }}
             - name: RABBITMQ_QUEUE
               value: {{ .Values.rabbitmq.queue | quote }}
+            - name: RABBITMQ_DELIVERY_LIMIT
+              value: {{ .Values.rabbitmq.deliveryLimit | quote }}
             - name: RABBITMQ_USER_FILE
               value: "/vault/secrets/rabbitmq-username"
             - name: RABBITMQ_PASSWORD_FILE

@@ -28,11 +28,16 @@ rabbitmq:
   enabled: true
   host: rabbitmq.messaging.svc.cluster.local
   port: 5672
-  queue: tasks
+  queue: tasks.work
+  deliveryLimit: 5
 
 worker:
   enabled: true
   replicaCount: 1
+  terminationGracePeriodSeconds: 30
+  shutdownTimeoutSeconds: 20
+  stalePendingSeconds: 120
+  sweepIntervalSeconds: 60
   resources:
     requests:
       cpu: 50m

@@ -22,14 +22,16 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # 1. Traffic from tasks-api (port 6379)
+    # 1. Traffic from tasks-api and tasks-worker (port 6379)
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: application
           podSelector:
-            matchLabels:
-              app.kubernetes.io/name: tasks-api
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [tasks-api, tasks-worker]
       ports:
         - protocol: TCP
           port: 6379

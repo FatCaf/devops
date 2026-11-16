@@ -1,5 +1,7 @@
 .PHONY: rabbitmq-vso-apply rabbitmq-apply test-rabbitmq test-queue
 
+TASKS_QUEUE ?= tasks.work
+
 rabbitmq-vso-apply: ## Apply VaultAuth and VaultStaticSecret for RabbitMQ
 	kubectl apply -k k8s/platform/rabbitmq/vso
 	kubectl wait --for=condition=Ready vaultstaticsecret/rabbitmq-secret -n messaging --timeout=60s
@@ -31,9 +33,9 @@ test-queue: ## Practical drill: scale worker to 0, create 20 tasks, verify queue
 			-d "{\"title\":\"Practical Drill Task $$i\"}" http://127.0.0.1/tasks >/dev/null || exit 1; \
 	done
 	@echo "Published 20 tasks!"
-	@echo "Step 3: Checking messages accumulated in RabbitMQ queue 'tasks'..."
-	@COUNT=$$(kubectl exec -n messaging rabbitmq-0 -c rabbitmq -- rabbitmqctl list_queues name messages --no-table-headers 2>/dev/null | grep "^tasks" | awk '{print $$2}') && \
-	echo "Messages in queue 'tasks': $$COUNT" && \
+	@echo "Step 3: Checking messages accumulated in RabbitMQ queue '$(TASKS_QUEUE)'..."
+	@COUNT=$$(kubectl exec -n messaging rabbitmq-0 -c rabbitmq -- rabbitmqctl list_queues name messages --no-table-headers 2>/dev/null | awk -v q="$(TASKS_QUEUE)" '$$1 == q {print $$2}') && \
+	echo "Messages in queue '$(TASKS_QUEUE)': $$COUNT" && \
 	[ "$$COUNT" -ge 20 ] || { echo "FAIL: Expected at least 20 messages in queue, found $$COUNT"; exit 1; }
 	@echo "Queue depth verified (>= 20 messages accumulated)!"
 	@echo "Step 4: Starting tasks-api-worker (scaling to 1)..."
@@ -41,7 +43,7 @@ test-queue: ## Practical drill: scale worker to 0, create 20 tasks, verify queue
 	kubectl rollout status deploy/tasks-api-worker -n application --timeout=60s
 	@echo "Waiting for worker to consume messages..."
 	@for i in $$(seq 1 40); do \
-		REMAINING=$$(kubectl exec -n messaging rabbitmq-0 -c rabbitmq -- rabbitmqctl list_queues name messages --no-table-headers 2>/dev/null | grep "^tasks" | awk '{print $$2}') ; \
+		REMAINING=$$(kubectl exec -n messaging rabbitmq-0 -c rabbitmq -- rabbitmqctl list_queues name messages --no-table-headers 2>/dev/null | awk -v q="$(TASKS_QUEUE)" '$$1 == q {print $$2}') ; \
 		if [ "$$REMAINING" = "0" ]; then \
 			echo "SUCCESS: All 20 tasks processed and queue is empty!"; \
 			exit 0; \

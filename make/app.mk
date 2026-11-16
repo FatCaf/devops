@@ -25,7 +25,7 @@ test-app: ## Smoke test live application endpoints via Traefik (requires make tu
 	@curl -sf -H "Host: api.local" http://127.0.0.1/readyz || (echo "Failed /readyz. Is 'make tunnel' running?" && exit 1)
 	@echo "Creating test task..."
 	@curl -sf -X POST -H "Host: api.local" -H "Content-Type: application/json" \
-		-d '{"title":"Smoke test","description":"Automated make test-app"}' \
+		-d '{"title":"Smoke test"}' \
 		http://127.0.0.1/tasks | grep -q "Smoke test" && echo "POST /tasks OK"
 	@echo "All API tests passed!"
 
