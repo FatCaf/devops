@@ -39,7 +39,8 @@ STARTABLE_STATUSES = (PENDING, IN_PROGRESS)
 COMPLETABLE_STATUSES = (IN_PROGRESS,)
 FAILABLE_STATUSES = (PENDING, IN_PROGRESS)
 DELIVERY_COUNT_HEADER = "x-delivery-count"
-DEFAULT_DELIVERY_LIMIT = 5
+TASK_ATTEMPT_HEADER = "x-task-attempt"
+DEFAULT_MAX_RETRY_ATTEMPTS = 30
 EXIT_OK = 0
 EXIT_STARTUP_FAILED = 1
 
@@ -50,11 +51,15 @@ class Outcome(StrEnum):
     RETRY = "retry"
 
 
-def delivery_count_of(headers: Mapping[str, object] | None) -> int:
-    count = (headers or {}).get(DELIVERY_COUNT_HEADER)
+def counter_of(headers: Mapping[str, object] | None, name: str) -> int:
+    count = (headers or {}).get(name)
     if isinstance(count, bool) or not isinstance(count, int):
         return 0
     return count
+
+
+def attempt_of(headers: Mapping[str, object] | None) -> int:
+    return max(counter_of(headers, DELIVERY_COUNT_HEADER), counter_of(headers, TASK_ATTEMPT_HEADER))
 
 
 class CacheInvalidator(Protocol):
@@ -79,14 +84,14 @@ class TaskProcessor:
         repository: TaskRepository,
         cache: CacheInvalidator,
         work_seconds: float,
-        delivery_limit: int = DEFAULT_DELIVERY_LIMIT,
+        max_retry_attempts: int = DEFAULT_MAX_RETRY_ATTEMPTS,
     ) -> None:
         self.repository = repository
         self.cache = cache
         self.work_seconds = work_seconds
-        self.delivery_limit = delivery_limit
+        self.max_retry_attempts = max_retry_attempts
 
-    async def handle(self, body: bytes, delivery_count: int = 0) -> Outcome:
+    async def handle(self, body: bytes, attempt: int = 0) -> Outcome:
         task_id = decode_task_id(body)
         if task_id is None:
             logger.error("dead-lettering malformed message")
@@ -95,20 +100,20 @@ class TaskProcessor:
             return await self._process(task_id)
         except DatabaseUnavailableError as error:
             logger.warning("database unavailable for task %s: %s", task_id, error)
-            return await self._outcome_for_unavailable_database(task_id, delivery_count)
+            return await self._outcome_for_unavailable_database(task_id, attempt)
         except Exception as error:
             logger.error("dead-lettering task %s after %s", task_id, type(error).__name__)
             await self._mark_failed(task_id)
             return Outcome.DEAD_LETTER
 
-    def _is_final_delivery(self, delivery_count: int) -> bool:
-        return delivery_count >= self.delivery_limit - 1
+    def _is_final_attempt(self, attempt: int) -> bool:
+        return attempt >= self.max_retry_attempts - 1
 
-    async def _outcome_for_unavailable_database(self, task_id: int, delivery_count: int) -> Outcome:
-        if not self._is_final_delivery(delivery_count):
+    async def _outcome_for_unavailable_database(self, task_id: int, attempt: int) -> Outcome:
+        if not self._is_final_attempt(attempt):
             return Outcome.RETRY
         if await self._mark_failed(task_id):
-            logger.error("dead-lettering task %s on its final delivery", task_id)
+            logger.error("dead-lettering task %s on its final attempt", task_id)
             return Outcome.DEAD_LETTER
         return Outcome.RETRY
 
@@ -191,12 +196,12 @@ class StalePendingSweeper:
         return len(republished)
 
 
-Republisher = Callable[[bytes], Awaitable[bool]]
+Republisher = Callable[[bytes, int], Awaitable[bool]]
 
 
-async def republish_quietly(body: bytes, republish: Republisher) -> bool:
+async def republish_quietly(body: bytes, attempt: int, republish: Republisher) -> bool:
     try:
-        return await republish(body)
+        return await republish(body, attempt)
     except Exception as error:
         logger.warning("could not republish message for retry: %s", type(error).__name__)
         return False
@@ -206,7 +211,8 @@ async def retry_later(
     message: AbstractIncomingMessage, retry_delay: float, republish: Republisher
 ) -> None:
     await asyncio.sleep(retry_delay)
-    if await republish_quietly(message.body, republish):
+    next_attempt = attempt_of(message.headers) + 1
+    if await republish_quietly(message.body, next_attempt, republish):
         await message.ack()
         return
     await message.reject(requeue=True)
@@ -246,7 +252,7 @@ class TaskWorker:
             self.repository,
             self.cache,
             self.settings.work_seconds,
-            self.rmq_settings.delivery_limit,
+            self.settings.max_retry_attempts,
         )
         self.sweeper = StalePendingSweeper(
             self.repository,
@@ -281,7 +287,7 @@ class TaskWorker:
 
     async def on_message(self, message: AbstractIncomingMessage) -> None:
         with self.in_flight.track():
-            outcome = await self.processor.handle(message.body, delivery_count_of(message.headers))
+            outcome = await self.processor.handle(message.body, attempt_of(message.headers))
             try:
                 await settle(
                     message, outcome, self.settings.retry_delay_seconds, self.republish_body
@@ -292,8 +298,8 @@ class TaskWorker:
     async def republish(self, task_id: int) -> bool:
         return await self._publish(build_task_message(task_id))
 
-    async def republish_body(self, body: bytes) -> bool:
-        return await self._publish(build_message(body))
+    async def republish_body(self, body: bytes, attempt: int) -> bool:
+        return await self._publish(build_message(body, {TASK_ATTEMPT_HEADER: attempt}))
 
     async def _publish(self, message: aio_pika.Message) -> bool:
         if self._channel is None or self._channel.is_closed:

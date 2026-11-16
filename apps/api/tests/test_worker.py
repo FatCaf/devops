@@ -14,7 +14,7 @@ from tasks_api.worker import (
     StalePendingSweeper,
     TaskProcessor,
     TaskWorker,
-    delivery_count_of,
+    attempt_of,
     run_worker,
     settle,
 )
@@ -166,8 +166,8 @@ async def test_database_outage_on_final_delivery_marks_task_failed(
 ) -> None:
     repository = UnavailableOnCompletionRepository()
     task = await repository.create_task("flaky")
-    processor = TaskProcessor(repository, cache, work_seconds=0, delivery_limit=5)
-    outcome = await processor.handle(b'{"task_id": %d}' % task.id, delivery_count=4)
+    processor = TaskProcessor(repository, cache, work_seconds=0, max_retry_attempts=5)
+    outcome = await processor.handle(b'{"task_id": %d}' % task.id, attempt=4)
 
     assert outcome is Outcome.DEAD_LETTER
     assert repository.tasks[task.id].status == "failed"
@@ -178,9 +178,9 @@ async def test_database_outage_on_final_delivery_retries_when_task_cannot_be_mar
 ) -> None:
     task = await repository.create_task("still down")
     repository.unavailable = True
-    processor = TaskProcessor(repository, cache, work_seconds=0, delivery_limit=5)
+    processor = TaskProcessor(repository, cache, work_seconds=0, max_retry_attempts=5)
 
-    outcome = await processor.handle(b'{"task_id": %d}' % task.id, delivery_count=4)
+    outcome = await processor.handle(b'{"task_id": %d}' % task.id, attempt=4)
 
     assert outcome is Outcome.RETRY
 
@@ -190,9 +190,9 @@ async def test_database_outage_before_final_delivery_is_retried(
 ) -> None:
     repository = UnavailableOnCompletionRepository()
     task = await repository.create_task("flaky")
-    processor = TaskProcessor(repository, cache, work_seconds=0, delivery_limit=5)
+    processor = TaskProcessor(repository, cache, work_seconds=0, max_retry_attempts=5)
 
-    outcome = await processor.handle(b'{"task_id": %d}' % task.id, delivery_count=3)
+    outcome = await processor.handle(b'{"task_id": %d}' % task.id, attempt=3)
 
     assert outcome is Outcome.RETRY
     assert repository.tasks[task.id].status == "in_progress"
@@ -213,10 +213,15 @@ async def test_terminal_task_is_acknowledged_and_skipped(
     ("headers", "expected"),
     [({}, 0), ({"x-delivery-count": 3}, 3), ({"x-delivery-count": "x"}, 0), (None, 0)],
 )
-def test_delivery_count_is_read_from_quorum_header(
+def test_attempt_is_read_from_quorum_header(
     headers: dict[str, object] | None, expected: int
 ) -> None:
-    assert delivery_count_of(headers) == expected
+    assert attempt_of(headers) == expected
+
+
+def test_attempt_is_the_larger_of_broker_and_task_counters() -> None:
+    assert attempt_of({"x-delivery-count": 2, "x-task-attempt": 6}) == 6
+    assert attempt_of({"x-delivery-count": 4, "x-task-attempt": True}) == 4
 
 
 @dataclass
@@ -238,7 +243,7 @@ class FakeRepublisher:
     raises: bool = False
     bodies: list[bytes] = field(default_factory=list)
 
-    async def __call__(self, body: bytes) -> bool:
+    async def __call__(self, body: bytes, attempt: int) -> bool:
         if self.raises:
             raise ConnectionResetError
         self.bodies.append(body)
@@ -387,9 +392,11 @@ class FakeClosable:
 @dataclass
 class FakeExchange:
     published: list[tuple[bytes, str]] = field(default_factory=list)
+    messages: list[Message] = field(default_factory=list)
 
     async def publish(self, message: Message, routing_key: str, **options: object) -> None:
         self.published.append((message.body, routing_key))
+        self.messages.append(message)
 
 
 @dataclass
@@ -425,8 +432,51 @@ async def test_republish_body_publishes_raw_body_to_work_queue() -> None:
     channel = FakeChannel()
     worker._channel = channel
 
-    assert await worker.republish_body(b'{"task_id": 5}') is True
+    assert await worker.republish_body(b'{"task_id": 5}', 2) is True
     assert channel.default_exchange.published == [(b'{"task_id": 5}', "tasks.work")]
+
+
+def retrying_worker(repository: FakeRepository, attempts: int) -> tuple[TaskWorker, FakeChannel]:
+    env = WORKER_ENV | {"WORKER_WORK_SECONDS": "0", "WORKER_RETRY_DELAY_SECONDS": "0"}
+    worker = TaskWorker(env | {"WORKER_MAX_RETRY_ATTEMPTS": str(attempts)})
+    worker.processor.repository = repository
+    worker.processor.cache = RecordingCache()
+    worker._channel = FakeChannel()
+    return worker, worker._channel
+
+
+def next_delivery(channel: FakeChannel) -> FakeIncomingMessage:
+    copy = channel.default_exchange.messages[-1]
+    return FakeIncomingMessage(body=copy.body, headers=dict(copy.headers))
+
+
+async def test_persistent_outage_is_dead_lettered_once_retry_budget_is_spent() -> None:
+    repository = UnavailableOnCompletionRepository()
+    task = await repository.create_task("flaky")
+    worker, channel = retrying_worker(repository, attempts=3)
+    deliveries = [FakeIncomingMessage(body=b'{"task_id": %d}' % task.id)]
+
+    for _ in range(3):
+        await worker.on_message(deliveries[-1])
+        deliveries.append(next_delivery(channel))
+
+    assert [m.actions for m in deliveries[:3]] == [["ack"], ["ack"], ["reject(requeue=False)"]]
+    copies = channel.default_exchange.messages
+    assert [m.headers for m in copies] == [{"x-task-attempt": 1}, {"x-task-attempt": 2}]
+    assert repository.tasks[task.id].status == "failed"
+
+
+async def test_final_attempt_keeps_retrying_when_task_cannot_be_marked_failed() -> None:
+    repository = FakeRepository()
+    task = await repository.create_task("still down")
+    repository.unavailable = True
+    worker, channel = retrying_worker(repository, attempts=3)
+    final = FakeIncomingMessage(body=b'{"task_id": %d}' % task.id, headers={"x-task-attempt": 2})
+
+    await worker.on_message(final)
+
+    assert final.actions == ["ack"]
+    assert next_delivery(channel).headers == {"x-task-attempt": 3}
 
 
 @pytest.mark.parametrize("channel", [None, FakeChannel(is_closed=True)])
@@ -435,7 +485,7 @@ async def test_republish_is_skipped_without_open_channel(channel: FakeChannel | 
     worker._channel = channel
 
     assert await worker.republish(1) is False
-    assert await worker.republish_body(b'{"task_id": 1}') is False
+    assert await worker.republish_body(b'{"task_id": 1}', 1) is False
 
 
 @pytest.mark.parametrize(

@@ -136,3 +136,4 @@ def test_worker_settings_defaults_and_overrides() -> None:
     assert defaults.shutdown_timeout_seconds < 30
     assert defaults.stale_pending_seconds == 120
     assert custom.stale_pending_seconds == 30
+    assert defaults.max_retry_attempts == 30

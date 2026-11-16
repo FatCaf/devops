@@ -35,9 +35,10 @@ async def declare_task_topology(
     )
 
 
-def build_message(body: bytes) -> aio_pika.Message:
+def build_message(body: bytes, headers: dict[str, int | str] | None = None) -> aio_pika.Message:
     return aio_pika.Message(
         body=body,
+        headers=headers,
         delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
         content_type="application/json",
     )

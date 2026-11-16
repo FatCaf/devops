@@ -38,6 +38,7 @@ worker:
   shutdownTimeoutSeconds: 20
   stalePendingSeconds: 120
   sweepIntervalSeconds: 60
+  maxRetryAttempts: 30
   resources:
     requests:
       cpu: 50m

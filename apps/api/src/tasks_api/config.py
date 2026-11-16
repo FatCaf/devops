@@ -97,6 +97,7 @@ class WorkerSettings:
     sweep_interval_seconds: float
     stale_pending_seconds: float
     sweep_batch_size: int
+    max_retry_attempts: int
 
 
 @dataclass(frozen=True)
@@ -244,6 +245,7 @@ def load_worker_settings(env: Mapping[str, str]) -> WorkerSettings:
         sweep_interval_seconds=_number(env, "WORKER_SWEEP_INTERVAL_SECONDS", 60.0, float),
         stale_pending_seconds=_number(env, "WORKER_STALE_PENDING_SECONDS", 120.0, float),
         sweep_batch_size=_number(env, "WORKER_SWEEP_BATCH_SIZE", 100, int),
+        max_retry_attempts=_number(env, "WORKER_MAX_RETRY_ATTEMPTS", 30, int),
     )
 
 
