@@ -45,6 +45,24 @@ worker:
     limits:
       memory: 256Mi
 
+migrations:
+  enabled: true
+  serviceAccountName: tasks-api-migrate
+  vaultRole: tasks-migrator
+  credsPath: database/creds/tasks-migrator
+  ownerRole: tasks_app
+  lockTimeoutMs: 5000
+  statementTimeoutMs: 300000
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      memory: 256Mi
+
 vault:
   enabled: true
   role: tasks-api

@@ -25,6 +25,7 @@ WORKDIR /app
 USER 10001:10001
 
 COPY --from=builder /app/.venv /app/.venv
+COPY alembic.ini ./
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \

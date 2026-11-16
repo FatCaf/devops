@@ -22,7 +22,7 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # 1. Application pods (tasks-api and tasks-worker)
+    # 1. Application pods (tasks-api, tasks-worker and tasks-api-migrate)
     - from:
         - namespaceSelector:
             matchLabels:
@@ -31,7 +31,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: [tasks-api, tasks-worker]
+                values: [tasks-api, tasks-worker, tasks-api-migrate]
       ports:
         - protocol: TCP
           port: 5432

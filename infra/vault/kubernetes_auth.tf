@@ -18,6 +18,17 @@ resource "vault_kubernetes_auth_backend_role" "tasks_api" {
   token_max_ttl                    = 86400
 }
 
+resource "vault_kubernetes_auth_backend_role" "tasks_migrator" {
+  backend                          = vault_auth_backend.kubernetes.path
+  role_name                        = "tasks-migrator"
+  bound_service_account_names      = ["tasks-api-migrate"]
+  bound_service_account_namespaces = ["application"]
+  audience                         = "vault"
+  token_policies                   = [vault_policy.tasks_migrator.name]
+  token_ttl                        = 600
+  token_max_ttl                    = 1800
+}
+
 resource "vault_kubernetes_auth_backend_role" "vso_application" {
   backend                          = vault_auth_backend.kubernetes.path
   role_name                        = "vso-application"

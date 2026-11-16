@@ -34,15 +34,6 @@ spec:
     initdb:
       database: tasks_db
       owner: tasks_app
-      postInitApplicationSQL:
-        - >-
-          CREATE TABLE tasks (
-            id bigserial PRIMARY KEY,
-            title text NOT NULL,
-            status text NOT NULL DEFAULT 'pending',
-            created_at timestamptz NOT NULL DEFAULT now()
-          )
-        - ALTER TABLE tasks OWNER TO tasks_app
 
   plugins:
     - name: barman-cloud.cloudnative-pg.io

@@ -1,4 +1,4 @@
-.PHONY: db-apply db-grants db-status db-psql db-backup db-backups db-wal db-wal-switch db-now db-restore-drill db-restore-status db-restore-psql db-restore-clean
+.PHONY: db-apply db-grants db-migrate db-migration-new db-status db-psql db-backup db-backups db-wal db-wal-switch db-now db-restore-drill db-restore-status db-restore-psql db-restore-clean
 
 BARMAN_PLUGIN := barman-cloud.cloudnative-pg.io
 CLEAN_TARGET_TIME = $(shell printf '%s' '$(TARGET_TIME)' | tr -d '\r\n ')
@@ -7,10 +7,17 @@ db-apply: ## Starts database
 	kubectl apply --server-side -k k8s/platform/postgres
 	kubectl wait --for=condition=Ready cluster/pg -n database --timeout=600s
 
-db-grants: ## Apply idempotent object grants and membership options for tasks_rw and vault
+db-grants: ## Apply idempotent membership options for vault and default privileges for tasks_rw
 	@kubectl exec -i -n database \
 		"$$(kubectl get pod -n database -l cnpg.io/cluster=pg,cnpg.io/instanceRole=primary -o name)" \
 		-c postgres -- psql -v ON_ERROR_STOP=1 -d tasks_db < k8s/platform/postgres/sql/tasks_rw.sql
+
+db-migrate: ## Run Alembic migrations with DB_* env (e.g. DB_RW_HOST=127.0.0.1 via kubectl port-forward svc/pg-rw -n database 5432)
+	cd apps/api && uv run alembic upgrade head
+
+db-migration-new: ## Create an Alembic revision (NAME=add_column REV_ID=0003)
+	@[ -n "$(NAME)" ] && [ -n "$(REV_ID)" ] || { echo 'FAIL: NAME and REV_ID are required, e.g. make db-migration-new NAME=add_priority REV_ID=0003' >&2; exit 1; }
+	cd apps/api && uv run alembic revision --rev-id "$(REV_ID)" -m "$(NAME)"
 
 db-status: ## Check database status
 	kubectl cnpg status pg -n database

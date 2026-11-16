@@ -1,7 +1,10 @@
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
+
+MIGRATION_ROLE_PATTERN = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
 
 class ConfigError(RuntimeError):
@@ -112,6 +115,14 @@ class DatabaseSettings:
     pool: PoolSettings
 
 
+@dataclass(frozen=True)
+class MigrationSettings:
+    database: DatabaseSettings
+    role: str | None
+    lock_timeout_ms: int
+    statement_timeout_ms: int
+
+
 def _required(env: Mapping[str, str], name: str) -> str:
     value = env.get(name, "").strip()
     if not value:
@@ -166,6 +177,25 @@ def load_database_settings(env: Mapping[str, str]) -> DatabaseSettings:
         ready_timeout=_number(env, "DB_READY_TIMEOUT", 2.0, float),
         application_name=env.get("DB_APPLICATION_NAME", "").strip() or "tasks-api",
         pool=load_pool_settings(env),
+    )
+
+
+def load_migration_role(env: Mapping[str, str]) -> str | None:
+    role = env.get("DB_MIGRATION_ROLE", "").strip()
+    if not role:
+        return None
+    if not MIGRATION_ROLE_PATTERN.fullmatch(role):
+        raise ConfigError("DB_MIGRATION_ROLE must be a lowercase PostgreSQL identifier")
+    return role
+
+
+def load_migration_settings(env: Mapping[str, str]) -> MigrationSettings:
+    database_env = {"DB_APPLICATION_NAME": "tasks-api-migrate"} | dict(env)
+    return MigrationSettings(
+        database=load_database_settings(database_env),
+        role=load_migration_role(env),
+        lock_timeout_ms=_number(env, "DB_MIGRATION_LOCK_TIMEOUT_MS", 5000, int),
+        statement_timeout_ms=_number(env, "DB_MIGRATION_STATEMENT_TIMEOUT_MS", 300000, int),
     )
 
 
