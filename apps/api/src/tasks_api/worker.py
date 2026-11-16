@@ -21,7 +21,12 @@ from tasks_api.config import (
 )
 from tasks_api.database import Database, PostgresTaskRepository
 from tasks_api.logging_setup import configure_logging
-from tasks_api.queue import build_task_message, declare_task_topology, decode_task_id
+from tasks_api.queue import (
+    build_message,
+    build_task_message,
+    declare_task_topology,
+    decode_task_id,
+)
 from tasks_api.repository import DatabaseUnavailableError, TaskRepository
 
 logger = logging.getLogger("tasks_api.worker")
@@ -29,8 +34,12 @@ logger = logging.getLogger("tasks_api.worker")
 PENDING = "pending"
 IN_PROGRESS = "in_progress"
 COMPLETED = "completed"
+FAILED = "failed"
 STARTABLE_STATUSES = (PENDING, IN_PROGRESS)
 COMPLETABLE_STATUSES = (IN_PROGRESS,)
+FAILABLE_STATUSES = (PENDING, IN_PROGRESS)
+DELIVERY_COUNT_HEADER = "x-delivery-count"
+DEFAULT_DELIVERY_LIMIT = 5
 EXIT_OK = 0
 EXIT_STARTUP_FAILED = 1
 
@@ -39,6 +48,13 @@ class Outcome(StrEnum):
     ACK = "ack"
     DEAD_LETTER = "dead_letter"
     RETRY = "retry"
+
+
+def delivery_count_of(headers: Mapping[str, object] | None) -> int:
+    count = (headers or {}).get(DELIVERY_COUNT_HEADER)
+    if isinstance(count, bool) or not isinstance(count, int):
+        return 0
+    return count
 
 
 class CacheInvalidator(Protocol):
@@ -59,13 +75,18 @@ class Runnable(Protocol):
 
 class TaskProcessor:
     def __init__(
-        self, repository: TaskRepository, cache: CacheInvalidator, work_seconds: float
+        self,
+        repository: TaskRepository,
+        cache: CacheInvalidator,
+        work_seconds: float,
+        delivery_limit: int = DEFAULT_DELIVERY_LIMIT,
     ) -> None:
         self.repository = repository
         self.cache = cache
         self.work_seconds = work_seconds
+        self.delivery_limit = delivery_limit
 
-    async def handle(self, body: bytes) -> Outcome:
+    async def handle(self, body: bytes, delivery_count: int = 0) -> Outcome:
         task_id = decode_task_id(body)
         if task_id is None:
             logger.error("dead-lettering malformed message")
@@ -74,10 +95,30 @@ class TaskProcessor:
             return await self._process(task_id)
         except DatabaseUnavailableError as error:
             logger.warning("database unavailable for task %s: %s", task_id, error)
-            return Outcome.RETRY
+            return await self._outcome_for_unavailable_database(task_id, delivery_count)
         except Exception as error:
             logger.error("dead-lettering task %s after %s", task_id, type(error).__name__)
+            await self._mark_failed(task_id)
             return Outcome.DEAD_LETTER
+
+    def _is_final_delivery(self, delivery_count: int) -> bool:
+        return delivery_count >= self.delivery_limit - 1
+
+    async def _outcome_for_unavailable_database(self, task_id: int, delivery_count: int) -> Outcome:
+        if not self._is_final_delivery(delivery_count):
+            return Outcome.RETRY
+        if await self._mark_failed(task_id):
+            logger.error("dead-lettering task %s on its final delivery", task_id)
+            return Outcome.DEAD_LETTER
+        return Outcome.RETRY
+
+    async def _mark_failed(self, task_id: int) -> bool:
+        try:
+            await self._transition(task_id, FAILABLE_STATUSES, FAILED)
+        except Exception as error:
+            logger.error("could not mark task %s failed: %s", task_id, type(error).__name__)
+            return False
+        return True
 
     async def _process(self, task_id: int) -> Outcome:
         if not await self._transition(task_id, STARTABLE_STATUSES, IN_PROGRESS):
@@ -150,14 +191,39 @@ class StalePendingSweeper:
         return len(republished)
 
 
-async def settle(message: AbstractIncomingMessage, outcome: Outcome, retry_delay: float) -> None:
+Republisher = Callable[[bytes], Awaitable[bool]]
+
+
+async def republish_quietly(body: bytes, republish: Republisher) -> bool:
+    try:
+        return await republish(body)
+    except Exception as error:
+        logger.warning("could not republish message for retry: %s", type(error).__name__)
+        return False
+
+
+async def retry_later(
+    message: AbstractIncomingMessage, retry_delay: float, republish: Republisher
+) -> None:
+    await asyncio.sleep(retry_delay)
+    if await republish_quietly(message.body, republish):
+        await message.ack()
+        return
+    await message.reject(requeue=True)
+
+
+async def settle(
+    message: AbstractIncomingMessage,
+    outcome: Outcome,
+    retry_delay: float,
+    republish: Republisher,
+) -> None:
     if outcome is Outcome.ACK:
         await message.ack()
     elif outcome is Outcome.DEAD_LETTER:
         await message.reject(requeue=False)
     else:
-        await asyncio.sleep(retry_delay)
-        await message.reject(requeue=True)
+        await retry_later(message, retry_delay, republish)
 
 
 async def close_quietly(resource: Closable | None, name: str) -> None:
@@ -176,7 +242,12 @@ class TaskWorker:
         self.database = Database(load_database_settings(env))
         self.cache = CacheService(load_redis_settings(env))
         self.repository = PostgresTaskRepository(self.database)
-        self.processor = TaskProcessor(self.repository, self.cache, self.settings.work_seconds)
+        self.processor = TaskProcessor(
+            self.repository,
+            self.cache,
+            self.settings.work_seconds,
+            self.rmq_settings.delivery_limit,
+        )
         self.sweeper = StalePendingSweeper(
             self.repository,
             self.republish,
@@ -210,17 +281,25 @@ class TaskWorker:
 
     async def on_message(self, message: AbstractIncomingMessage) -> None:
         with self.in_flight.track():
-            outcome = await self.processor.handle(message.body)
+            outcome = await self.processor.handle(message.body, delivery_count_of(message.headers))
             try:
-                await settle(message, outcome, self.settings.retry_delay_seconds)
+                await settle(
+                    message, outcome, self.settings.retry_delay_seconds, self.republish_body
+                )
             except Exception as error:
                 logger.warning("could not settle message: %s", type(error).__name__)
 
     async def republish(self, task_id: int) -> bool:
+        return await self._publish(build_task_message(task_id))
+
+    async def republish_body(self, body: bytes) -> bool:
+        return await self._publish(build_message(body))
+
+    async def _publish(self, message: aio_pika.Message) -> bool:
         if self._channel is None or self._channel.is_closed:
             return False
         await self._channel.default_exchange.publish(
-            build_task_message(task_id),
+            message,
             routing_key=self.rmq_settings.queue_name,
             timeout=self.rmq_settings.timeout,
         )

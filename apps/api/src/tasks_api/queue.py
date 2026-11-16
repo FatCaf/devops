@@ -35,12 +35,16 @@ async def declare_task_topology(
     )
 
 
-def build_task_message(task_id: int) -> aio_pika.Message:
+def build_message(body: bytes) -> aio_pika.Message:
     return aio_pika.Message(
-        body=json.dumps({"task_id": task_id}).encode("utf-8"),
+        body=body,
         delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
         content_type="application/json",
     )
+
+
+def build_task_message(task_id: int) -> aio_pika.Message:
+    return build_message(json.dumps({"task_id": task_id}).encode("utf-8"))
 
 
 def decode_task_id(body: bytes) -> int | None:

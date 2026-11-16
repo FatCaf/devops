@@ -1,16 +1,22 @@
 import asyncio
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import pytest
+from aio_pika import Message
 
+from tasks_api.models import Task
+from tasks_api.repository import DatabaseUnavailableError
 from tasks_api.worker import (
     InFlightTracker,
     Outcome,
     StalePendingSweeper,
     TaskProcessor,
     TaskWorker,
+    delivery_count_of,
     run_worker,
+    settle,
 )
 from tests.conftest import FakeRepository
 
@@ -109,6 +115,185 @@ async def test_unexpected_error_is_dead_lettered(cache: RecordingCache) -> None:
     assert await processor.handle(b'{"task_id": 1}') is Outcome.DEAD_LETTER
 
 
+class FailingCompletionRepository(FakeRepository):
+    async def transition_task_status(
+        self, task_id: int, from_statuses: Sequence[str], to_status: str
+    ) -> Task | None:
+        if to_status == "completed":
+            raise ZeroDivisionError
+        return await super().transition_task_status(task_id, from_statuses, to_status)
+
+
+class UnavailableOnCompletionRepository(FakeRepository):
+    async def transition_task_status(
+        self, task_id: int, from_statuses: Sequence[str], to_status: str
+    ) -> Task | None:
+        if to_status == "completed":
+            raise DatabaseUnavailableError("OperationalError")
+        return await super().transition_task_status(task_id, from_statuses, to_status)
+
+
+async def test_unexpected_error_marks_task_failed_and_dead_letters(
+    cache: RecordingCache,
+) -> None:
+    repository = FailingCompletionRepository()
+    task = await repository.create_task("poison")
+    processor = TaskProcessor(repository, cache, work_seconds=0)
+
+    outcome = await processor.handle(b'{"task_id": %d}' % task.id)
+
+    assert outcome is Outcome.DEAD_LETTER
+    assert repository.tasks[task.id].status == "failed"
+    assert cache.invalidated == [task.id, task.id]
+
+
+async def test_unexpected_error_still_dead_letters_when_marking_failed_fails(
+    cache: RecordingCache, caplog: pytest.LogCaptureFixture
+) -> None:
+    class BrokenRepository(FakeRepository):
+        async def transition_task_status(self, *args: object, **kwargs: object) -> None:
+            raise ZeroDivisionError
+
+    caplog.set_level(logging.ERROR, logger="tasks_api.worker")
+    processor = TaskProcessor(BrokenRepository(), cache, work_seconds=0)
+
+    assert await processor.handle(b'{"task_id": 7}') is Outcome.DEAD_LETTER
+    assert "could not mark task 7 failed: ZeroDivisionError" in caplog.text
+
+
+async def test_database_outage_on_final_delivery_marks_task_failed(
+    cache: RecordingCache,
+) -> None:
+    repository = UnavailableOnCompletionRepository()
+    task = await repository.create_task("flaky")
+    processor = TaskProcessor(repository, cache, work_seconds=0, delivery_limit=5)
+    outcome = await processor.handle(b'{"task_id": %d}' % task.id, delivery_count=4)
+
+    assert outcome is Outcome.DEAD_LETTER
+    assert repository.tasks[task.id].status == "failed"
+
+
+async def test_database_outage_on_final_delivery_retries_when_task_cannot_be_marked(
+    repository: FakeRepository, cache: RecordingCache
+) -> None:
+    task = await repository.create_task("still down")
+    repository.unavailable = True
+    processor = TaskProcessor(repository, cache, work_seconds=0, delivery_limit=5)
+
+    outcome = await processor.handle(b'{"task_id": %d}' % task.id, delivery_count=4)
+
+    assert outcome is Outcome.RETRY
+
+
+async def test_database_outage_before_final_delivery_is_retried(
+    cache: RecordingCache,
+) -> None:
+    repository = UnavailableOnCompletionRepository()
+    task = await repository.create_task("flaky")
+    processor = TaskProcessor(repository, cache, work_seconds=0, delivery_limit=5)
+
+    outcome = await processor.handle(b'{"task_id": %d}' % task.id, delivery_count=3)
+
+    assert outcome is Outcome.RETRY
+    assert repository.tasks[task.id].status == "in_progress"
+
+
+@pytest.mark.parametrize("status", ["completed", "failed"])
+async def test_terminal_task_is_acknowledged_and_skipped(
+    repository: FakeRepository, processor: TaskProcessor, status: str
+) -> None:
+    task = await repository.create_task("terminal")
+    await repository.transition_task_status(task.id, ("pending",), status)
+
+    assert await processor.handle(b'{"task_id": %d}' % task.id) is Outcome.ACK
+    assert repository.tasks[task.id].status == status
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [({}, 0), ({"x-delivery-count": 3}, 3), ({"x-delivery-count": "x"}, 0), (None, 0)],
+)
+def test_delivery_count_is_read_from_quorum_header(
+    headers: dict[str, object] | None, expected: int
+) -> None:
+    assert delivery_count_of(headers) == expected
+
+
+@dataclass
+class FakeIncomingMessage:
+    body: bytes = b'{"task_id": 1}'
+    headers: dict[str, object] = field(default_factory=dict)
+    actions: list[str] = field(default_factory=list)
+
+    async def ack(self) -> None:
+        self.actions.append("ack")
+
+    async def reject(self, requeue: bool = False) -> None:
+        self.actions.append(f"reject(requeue={requeue})")
+
+
+@dataclass
+class FakeRepublisher:
+    succeeds: bool = True
+    raises: bool = False
+    bodies: list[bytes] = field(default_factory=list)
+
+    async def __call__(self, body: bytes) -> bool:
+        if self.raises:
+            raise ConnectionResetError
+        self.bodies.append(body)
+        return self.succeeds
+
+
+async def test_settle_acknowledges_ack_outcome() -> None:
+    message = FakeIncomingMessage()
+
+    await settle(message, Outcome.ACK, 0, FakeRepublisher())
+
+    assert message.actions == ["ack"]
+
+
+async def test_settle_dead_letters_without_requeue() -> None:
+    message = FakeIncomingMessage()
+    republisher = FakeRepublisher()
+
+    await settle(message, Outcome.DEAD_LETTER, 0, republisher)
+
+    assert message.actions == ["reject(requeue=False)"]
+    assert republisher.bodies == []
+
+
+async def test_settle_retry_republishes_fresh_copy_then_acks() -> None:
+    message = FakeIncomingMessage(body=b'{"task_id": 9}')
+    republisher = FakeRepublisher()
+
+    await settle(message, Outcome.RETRY, 0, republisher)
+
+    assert republisher.bodies == [b'{"task_id": 9}']
+    assert message.actions == ["ack"]
+
+
+@pytest.mark.parametrize(
+    "republisher", [FakeRepublisher(succeeds=False), FakeRepublisher(raises=True)]
+)
+async def test_settle_retry_requeues_when_republish_fails(republisher: FakeRepublisher) -> None:
+    message = FakeIncomingMessage()
+
+    await settle(message, Outcome.RETRY, 0, republisher)
+
+    assert message.actions == ["reject(requeue=True)"]
+
+
+async def test_settle_retry_waits_for_retry_delay_before_republishing() -> None:
+    message = FakeIncomingMessage()
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+
+    await settle(message, Outcome.RETRY, 0.05, FakeRepublisher())
+
+    assert loop.time() - started >= 0.05
+
+
 async def test_worker_logs_only_ids(
     repository: FakeRepository, processor: TaskProcessor, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -197,6 +382,72 @@ class FakeClosable:
 
     async def close(self) -> None:
         self.recorder.events.append(f"close-{self.name}")
+
+
+@dataclass
+class FakeExchange:
+    published: list[tuple[bytes, str]] = field(default_factory=list)
+
+    async def publish(self, message: Message, routing_key: str, **options: object) -> None:
+        self.published.append((message.body, routing_key))
+
+
+@dataclass
+class FakeChannel:
+    default_exchange: FakeExchange = field(default_factory=FakeExchange)
+    is_closed: bool = False
+
+
+@dataclass
+class FakeDeclaredQueue:
+    message_count: int | None
+
+
+@dataclass
+class FakeBacklogQueue:
+    message_count: int | None
+
+    async def declare(self) -> FakeDeclaredQueue:
+        return FakeDeclaredQueue(self.message_count)
+
+
+async def test_republish_publishes_task_message_to_work_queue() -> None:
+    worker = TaskWorker(WORKER_ENV)
+    channel = FakeChannel()
+    worker._channel = channel
+
+    assert await worker.republish(42) is True
+    assert channel.default_exchange.published == [(b'{"task_id": 42}', "tasks.work")]
+
+
+async def test_republish_body_publishes_raw_body_to_work_queue() -> None:
+    worker = TaskWorker(WORKER_ENV)
+    channel = FakeChannel()
+    worker._channel = channel
+
+    assert await worker.republish_body(b'{"task_id": 5}') is True
+    assert channel.default_exchange.published == [(b'{"task_id": 5}', "tasks.work")]
+
+
+@pytest.mark.parametrize("channel", [None, FakeChannel(is_closed=True)])
+async def test_republish_is_skipped_without_open_channel(channel: FakeChannel | None) -> None:
+    worker = TaskWorker(WORKER_ENV)
+    worker._channel = channel
+
+    assert await worker.republish(1) is False
+    assert await worker.republish_body(b'{"task_id": 1}') is False
+
+
+@pytest.mark.parametrize(
+    ("queue", "expected"), [(None, 0), (FakeBacklogQueue(None), 0), (FakeBacklogQueue(7), 7)]
+)
+async def test_backlog_size_reports_queue_message_count(
+    queue: FakeBacklogQueue | None, expected: int
+) -> None:
+    worker = TaskWorker(WORKER_ENV)
+    worker._queue = queue
+
+    assert await worker.backlog_size() == expected
 
 
 async def test_stop_drains_in_flight_message_before_closing_resources() -> None:
