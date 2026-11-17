@@ -6,6 +6,6 @@ path "secret/data/redis" {
   capabilities = ["read"]
 }
 
-path "secret/data/rabbitmq" {
+path "secret/data/rabbitmq-app" {
   capabilities = ["read"]
 }

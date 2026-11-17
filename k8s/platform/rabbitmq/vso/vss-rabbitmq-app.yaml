@@ -1,0 +1,40 @@
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: rabbitmq-app-definitions
+  namespace: messaging
+spec:
+  vaultAuthRef: vso-messaging
+  type: kv-v2
+  mount: secret
+  path: rabbitmq-app
+  refreshAfter: 1h
+  destination:
+    name: rabbitmq-app-definitions
+    create: true
+    transformation:
+      excludeRaw: true
+      excludes:
+        - .*
+      templates:
+        definitions-app.json:
+          text: |
+            {
+              "vhosts": [{"name": "/"}],
+              "users": [
+                {
+                  "name": {{ get .Secrets "username" | toJson }},
+                  "password": {{ get .Secrets "password" | toJson }},
+                  "tags": ""
+                }
+              ],
+              "permissions": [
+                {
+                  "user": {{ get .Secrets "username" | toJson }},
+                  "vhost": "/",
+                  "configure": "^tasks\\.work.*",
+                  "write": "^(tasks\\.work.*|amq\\.default)$",
+                  "read": "^tasks\\.work.*"
+                }
+              ]
+            }

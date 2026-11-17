@@ -5,3 +5,4 @@ resources:
   - serviceaccount.yaml
   - vaultauth.yaml
   - vss-rabbitmq.yaml
+  - vss-rabbitmq-app.yaml

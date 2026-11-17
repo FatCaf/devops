@@ -30,6 +30,8 @@ spec:
         vault.hashicorp.com/agent-run-as-user: "10001"
         vault.hashicorp.com/agent-run-as-group: "10001"
         vault.hashicorp.com/agent-service-account-token-volume-name: {{ .Values.vault.agentServiceAccountTokenVolumeName | quote }}
+        vault.hashicorp.com/tls-secret: {{ .Values.vault.tlsSecret | quote }}
+        vault.hashicorp.com/ca-cert: {{ .Values.vault.caCert | quote }}
         vault.hashicorp.com/agent-inject-secret-database: {{ .Values.vault.credsPath | quote }}
         vault.hashicorp.com/agent-inject-template-database: |
           {{`{{- with secret "`}}{{ .Values.vault.credsPath }}{{`" -}}`}}
