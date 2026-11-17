@@ -18,7 +18,8 @@ permissions:
   contents: read
 
 env:
-  VAULT_ADDR: http://vault.vault.svc.cluster.local:8200
+  VAULT_ADDR: https://vault.vault.svc.cluster.local:8200
+  VAULT_CACERT: /etc/vault-ca/ca.crt
   AWS_ENDPOINT_URL_S3: http://rustfs.backup.svc.cluster.local:9000
   AWS_REGION: us-east-1
   TF_IN_AUTOMATION: "true"
@@ -50,28 +51,24 @@ jobs:
         with:
           terraform_version: ${{ steps.versions.outputs.terraform }}
           terraform_wrapper: false
-      - name: Debug OIDC Token Claims
-        run: |
-          token=$(curl -sS \
-            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=vault" | jq -r '.value')
-          echo "OIDC Claims payload:"
-          echo "$token" | jq -R 'split(".") | .[1] | @base64d | fromjson'
+      - id: vault-ca
+        run: echo "pem=$(base64 -w0 "$VAULT_CACERT")" >> "$GITHUB_OUTPUT"
       - uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc
         with:
           url: ${{ env.VAULT_ADDR }}
+          caCertificate: ${{ steps.vault-ca.outputs.pem }}
           method: jwt
           path: jwt-github
           role: terraform-plan
           jwtGithubAudience: vault
           exportToken: true
           secrets: |
-            secret/data/ci/terraform-state access_key_id | AWS_ACCESS_KEY_ID ;
-            secret/data/ci/terraform-state secret_access_key | AWS_SECRET_ACCESS_KEY
+            secret/data/ci/terraform-state-ro access_key_id | AWS_ACCESS_KEY_ID ;
+            secret/data/ci/terraform-state-ro secret_access_key | AWS_SECRET_ACCESS_KEY
       - run: terraform fmt -check -diff
       - run: terraform init
       - run: terraform validate
-      - run: terraform plan -out=tfplan -lock-timeout=5m
+      - run: terraform plan -lock=false -out=tfplan
       - run: terraform show -no-color tfplan > plan.txt
       - name: Comment plan on pull request
         env:
@@ -115,16 +112,12 @@ jobs:
         with:
           terraform_version: ${{ steps.versions.outputs.terraform }}
           terraform_wrapper: false
-      - name: Debug OIDC Token Claims
-        run: |
-          token=$(curl -sS \
-            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=vault" | jq -r '.value')
-          echo "OIDC Claims payload:"
-          echo "$token" | jq -R 'split(".") | .[1] | @base64d | fromjson'
+      - id: vault-ca
+        run: echo "pem=$(base64 -w0 "$VAULT_CACERT")" >> "$GITHUB_OUTPUT"
       - uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc
         with:
           url: ${{ env.VAULT_ADDR }}
+          caCertificate: ${{ steps.vault-ca.outputs.pem }}
           method: jwt
           path: jwt-github
           role: terraform-apply
