@@ -24,7 +24,16 @@ for port in 18200 19000; do
   done
 done
 
-export VAULT_ADDR="${VAULT_ADDR:-http://127.0.0.1:18200}"
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ -z "${VAULT_CACERT:-}" ]]; then
+  VAULT_CACERT="$ROOT_DIR/.vault/ca.crt"
+  mkdir -p "$ROOT_DIR/.vault"
+  kubectl get secret vault-ca -n vault -o jsonpath='{.data.ca\.crt}' | base64 -d > "$VAULT_CACERT"
+fi
+[[ -s "$VAULT_CACERT" ]] || { printf 'no Vault CA in %s, run make vault-ca-sync\n' "$VAULT_CACERT" >&2; exit 1; }
+
+export VAULT_CACERT
+export VAULT_ADDR="${VAULT_ADDR:-https://127.0.0.1:18200}"
 export AWS_ENDPOINT_URL_S3="${AWS_ENDPOINT_URL_S3:-http://127.0.0.1:19000}"
 export AWS_ENDPOINT_URL="${AWS_ENDPOINT_URL:-http://127.0.0.1:19000}"
 

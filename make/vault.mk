@@ -1,12 +1,27 @@
-.PHONY: vault-apply vault-status vault-kms-unseal vault-ui vault-bootstrap vault-admin-login vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
+.PHONY: vault-apply vault-ca-sync vault-status vault-kms-unseal vault-ui vault-bootstrap vault-admin-login vault-snapshot-now vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
 
 VAULT_TF_DIR ?= infra/vault-bootstrap
 VAULT_USER ?= $(USER)
+VAULT_CA_SECRET_NAMESPACES := vault application vault-secrets-operator-system
+VAULT_CA_CONFIGMAP_NAMESPACES := arc-runners
 TUNNELS := ./scripts/with-vault-tunnels.sh
-LOCAL_TF_ENV := VAULT_ADDR=http://127.0.0.1:18200 AWS_ENDPOINT_URL_S3=http://127.0.0.1:19000
+LOCAL_TF_ENV := VAULT_ADDR=https://127.0.0.1:18200 AWS_ENDPOINT_URL_S3=http://127.0.0.1:19000
 
-vault-apply: ## Apply Vault network policies
-	kubectl apply -f k8s/platform/vault/networkpolicy.yaml
+vault-apply: ## Apply Vault network policies, cert-manager TLS, snapshot CronJob and alerts, then sync the CA
+	kubectl apply -k k8s/platform/vault
+	kubectl wait --for=condition=Ready certificate/vault-ca certificate/vault-server -n vault --timeout=120s
+	$(MAKE) vault-ca-sync
+
+vault-ca-sync: ## Copy the Vault CA certificate (public part only) to every namespace that talks to Vault
+	@set -eo pipefail; \
+	ca="$$(kubectl get secret vault-tls -n vault -o jsonpath='{.data.ca\.crt}' | base64 -d)"; \
+	[ -n "$$ca" ] || { echo "FAIL: vault/vault-tls has no ca.crt yet (make vault-apply)" >&2; exit 1; }; \
+	for ns in $(VAULT_CA_SECRET_NAMESPACES); do \
+		kubectl create secret generic vault-ca -n "$$ns" --from-literal=ca.crt="$$ca" --dry-run=client -o yaml | kubectl apply -f -; \
+	done; \
+	for ns in $(VAULT_CA_CONFIGMAP_NAMESPACES); do \
+		kubectl create configmap vault-ca -n "$$ns" --from-literal=ca.crt="$$ca" --dry-run=client -o yaml | kubectl apply -f -; \
+	done
 
 vault-status: ## Show status of both Vaults
 	-kubectl exec -n vault vault-kms-0 -- vault status
@@ -15,14 +30,21 @@ vault-status: ## Show status of both Vaults
 vault-kms-unseal: ## Unseal vault-kms (prompts for the key)
 	kubectl exec -it -n vault vault-kms-0 -- vault operator unseal
 
-vault-ui: ## Port-forward primary Vault to http://127.0.0.1:8200 (keep it open)
+vault-ui: ## Port-forward primary Vault to https://127.0.0.1:8200 (keep it open, trust the CA in .vault/ca.crt)
 	kubectl port-forward -n vault svc/vault 8200:8200
 
 vault-bootstrap: ## Init both Vaults on a fresh cluster, keys go to *.vault-init.json
 	./scripts/vault-bootstrap.sh
 
 vault-admin-login: ## Break-glass: log in to vault-0 with userpass + TOTP, token goes to ~/.vault-token
-	VAULT_ADDR=http://127.0.0.1:18200 $(TUNNELS) vault login -method=userpass username="$(VAULT_USER)"
+	VAULT_ADDR=https://127.0.0.1:18200 $(TUNNELS) vault login -method=userpass username="$(VAULT_USER)"
+
+vault-snapshot-now: ## Run the raft snapshot CronJob once and wait for the upload to RustFS
+	@set -eo pipefail; \
+	job="vault-snapshot-manual-$$(date +%s)"; \
+	kubectl create job -n vault --from=cronjob/vault-snapshot "$$job"; \
+	kubectl wait --for=condition=complete "job/$$job" -n vault --timeout=600s; \
+	kubectl logs -n vault "job/$$job" --all-containers
 
 vault-tf-local-init: ## Bootstrap, seed, break-glass only: terraform init in VAULT_TF_DIR through tunnels
 	$(LOCAL_TF_ENV) $(TUNNELS) terraform -chdir=$(VAULT_TF_DIR) init
