@@ -8,4 +8,15 @@ resources:
   - deployment.yaml
   - service.yaml
   - create-buckets-job.yaml
+  - iam-job.yaml
   - networkpolicy.yaml
+
+configMapGenerator:
+  - name: rustfs-iam-policies
+    files:
+      - iam/pg-backups-rw.json
+      - iam/terraform-state-ro.json
+      - iam/terraform-state-rw.json
+      - iam/vault-snapshots-rw.json
+    options:
+      disableNameSuffixHash: true
