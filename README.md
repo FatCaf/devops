@@ -74,23 +74,23 @@ pbcopy </dev/null
 ### Step 5. Store Secrets in Vault KV
 ```bash
 # 1) GitHub App secret for ARC runners:
-kubectl exec -i -n vault vault-0 -- env VAULT_ADDR="http://127.0.0.1:8200" VAULT_TOKEN="$VAULT_TOKEN" \
+kubectl exec -i -n vault vault-0 -- env VAULT_TOKEN="$VAULT_TOKEN" \
   vault kv put secret/arc/github-app \
   github_app_id="5751777" \
   github_app_installation_id="181754790" \
   github_app_private_key=- < ~/Downloads/devops-practice-arc-runner.2026-11-13.private-key.pem
 
 # 2) Repository credentials for ArgoCD GitOps:
-kubectl exec -i -n vault vault-0 -- env VAULT_ADDR="http://127.0.0.1:8200" VAULT_TOKEN="$VAULT_TOKEN" \
+kubectl exec -i -n vault vault-0 -- env VAULT_TOKEN="$VAULT_TOKEN" \
   vault kv put secret/argocd/repo-devops \
   type="git" url="https://github.com/FatCaf/devops.git" username="FatCaf" password="<GITHUB_PAT>"
 
 # 3) GHCR image pull secret:
-kubectl exec -i -n vault vault-0 -- env VAULT_ADDR="http://127.0.0.1:8200" VAULT_TOKEN="$VAULT_TOKEN" \
+kubectl exec -i -n vault vault-0 -- env VAULT_TOKEN="$VAULT_TOKEN" \
   vault kv put secret/ghcr/pull username="fatcaf" token="<GHCR_TOKEN>"
 
 # 4) S3 credentials for CI Terraform state:
-kubectl exec -i -n vault vault-0 -- env VAULT_ADDR="http://127.0.0.1:8200" VAULT_TOKEN="$VAULT_TOKEN" \
+kubectl exec -i -n vault vault-0 -- env VAULT_TOKEN="$VAULT_TOKEN" \
   vault kv put secret/ci/terraform-state access_key_id="$AWS_ACCESS_KEY_ID" secret_access_key="$AWS_SECRET_ACCESS_KEY"
 ```
 
@@ -112,7 +112,7 @@ make argocd-apply
 | **ArgoCD UI** | `make argocd-ui` | `http://localhost:8080` | `admin` / Password: `make argocd-password` |
 | **Grafana** | `make monitoring-ui-grafana` | `http://localhost:3000` | `admin` / Password: `make grafana-password` |
 | **Prometheus** | `make monitoring-ui-prometheus` | `http://localhost:9090` | None |
-| **Vault UI** | `make vault-ui` | `http://localhost:8200` | Token: root token from `primary.vault-init.json` |
+| **Vault UI** | `make vault-ui` | `https://localhost:8200` (self-signed CA: `make vault-ca-sync`, CA in `vault-ca` secret) | Token: root token from `primary.vault-init.json` |
 | **RustFS S3** | `make storage-ui` | `http://localhost:9001` | Keys from `kubectl get secret rustfs-root -n backup` |
 
 ---

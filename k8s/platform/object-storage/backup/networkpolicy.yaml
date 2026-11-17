@@ -46,6 +46,16 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: vault
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vault-snapshot
+      ports:
+        - protocol: TCP
+          port: 9000
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -54,8 +64,10 @@ metadata:
   namespace: backup
 spec:
   podSelector:
-    matchLabels:
-      job-name: rustfs-create-buckets
+    matchExpressions:
+      - key: job-name
+        operator: In
+        values: [rustfs-create-buckets, rustfs-iam]
   policyTypes:
     - Egress
   egress:

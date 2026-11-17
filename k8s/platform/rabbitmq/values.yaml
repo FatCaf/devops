@@ -8,9 +8,34 @@ image:
   tag: 4.0.5-debian-12-r2
 
 auth:
-  username: tasks_app
+  username: admin
   existingPasswordSecret: rabbitmq-secret
   existingErlangSecret: rabbitmq-secret
+
+extraConfiguration: |-
+  definitions.import_backend = local_filesystem
+  definitions.local.path = /etc/rabbitmq-definitions
+
+extraVolumes:
+  - name: definitions
+    projected:
+      defaultMode: 0440
+      sources:
+        - secret:
+            name: rabbitmq-secret
+            items:
+              - key: definitions-admin.json
+                path: admin.json
+        - secret:
+            name: rabbitmq-app-definitions
+            items:
+              - key: definitions-app.json
+                path: app.json
+
+extraVolumeMounts:
+  - name: definitions
+    mountPath: /etc/rabbitmq-definitions
+    readOnly: true
 
 replicaCount: 1
 

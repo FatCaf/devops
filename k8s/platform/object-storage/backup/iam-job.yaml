@@ -1,0 +1,98 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rustfs-iam
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: iam
+          image: curlimages/curl:8.11.1
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              admin() {
+                method="$1"; path="$2"; shift 2
+                curl -sS -o /tmp/body -w '%{http_code}' -X "$method" \
+                  --aws-sigv4 aws:amz:us-east-1:s3 --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+                  -H 'Content-Type: application/json' "$@" "$S3_ENDPOINT/rustfs/admin/v3/$path"
+              }
+              require_ok() {
+                if [ "$1" != "200" ]; then echo "FAIL $2: HTTP $1 $(cat /tmp/body)"; exit 1; fi
+                echo "ok $2"
+              }
+              for file in /policies/*.json; do
+                policy=$(basename "$file" .json)
+                require_ok "$(admin PUT "add-canned-policy?name=$policy" --data-binary "@$file")" "policy $policy"
+              done
+              bindings="pg-backups:pg-backups-rw vault-snapshots:vault-snapshots-rw"
+              bindings="$bindings terraform-state-rw:terraform-state-rw terraform-state-ro:terraform-state-ro"
+              for binding in $bindings; do
+                user="${binding%%:*}"; policy="${binding#*:}"
+                if [ ! -s "/users/$user" ]; then echo "skip user $user: no key in rustfs-iam-users"; continue; fi
+                printf '{"secretKey":"%s","status":"enabled"}' "$(cat "/users/$user")" > /tmp/user.json
+                require_ok "$(admin PUT "add-user?accessKey=$user" --data-binary @/tmp/user.json)" "user $user"
+                rm -f /tmp/user.json
+                code=$(admin POST idp/builtin/policy/attach --data "{\"policies\":[\"$policy\"],\"user\":\"$user\"}")
+                if [ "$code" != "200" ] && ! grep -qi "already" /tmp/body; then
+                  echo "FAIL attach $policy to $user: HTTP $code $(cat /tmp/body)"; exit 1
+                fi
+                echo "ok attach $policy -> $user"
+              done
+          env:
+            - name: S3_ENDPOINT
+              value: http://rustfs.backup.svc.cluster.local:9000
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rustfs-root
+                  key: RUSTFS_ACCESS_KEY
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rustfs-root
+                  key: RUSTFS_SECRET_KEY
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: policies
+              mountPath: /policies
+              readOnly: true
+            - name: users
+              mountPath: /users
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      volumes:
+        - name: policies
+          configMap:
+            name: rustfs-iam-policies
+        - name: users
+          secret:
+            secretName: rustfs-iam-users
+            optional: true
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi

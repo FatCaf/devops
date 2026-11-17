@@ -1,14 +1,11 @@
 .PHONY: secrets
 
-secrets: ## Create generated secrets (RustFS, pg-backup-s3, grafana-admin) if missing
+secrets: ## Create generated secrets (RustFS root, grafana-admin) if missing; scoped RustFS keys come from storage-apply
 	@if kubectl get secret rustfs-root -n backup >/dev/null 2>&1; then \
-		echo "rustfs-root and pg-backup-s3 already exist"; \
+		echo "rustfs-root already exists"; \
 	else \
-		ACCESS=$$(openssl rand -hex 12); SECRET=$$(openssl rand -base64 30); \
 		kubectl create secret generic rustfs-root -n backup \
-			--from-literal=RUSTFS_ACCESS_KEY="$$ACCESS" --from-literal=RUSTFS_SECRET_KEY="$$SECRET" && \
-		kubectl create secret generic pg-backup-s3 -n database \
-			--from-literal=ACCESS_KEY_ID="$$ACCESS" --from-literal=ACCESS_SECRET_KEY="$$SECRET"; \
+			--from-literal=RUSTFS_ACCESS_KEY="$$(openssl rand -hex 12)" --from-literal=RUSTFS_SECRET_KEY="$$(openssl rand -base64 30)"; \
 	fi
 	@if kubectl get secret grafana-admin -n monitoring >/dev/null 2>&1; then \
 		echo "grafana-admin already exists"; \

@@ -5,6 +5,7 @@
 .env
 .env.*
 *.vault-init.json
+.vault/
 *unseal*.json
 *root-token*
 *.token

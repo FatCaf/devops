@@ -1,0 +1,43 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: vault-alerts
+  namespace: vault
+  labels:
+    app.kubernetes.io/component: alerts
+spec:
+  groups:
+    - name: vault-snapshot.rules
+      rules:
+        - alert: VaultSnapshotJobFailed
+          expr: max by (namespace, job_name) (kube_job_failed{namespace="vault", job_name=~"vault-snapshot-.*", condition="true"}) > 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Vault raft snapshot job {{ $labels.job_name }} failed"
+            description: >-
+              Job {{ $labels.namespace }}/{{ $labels.job_name }} did not save or upload a raft snapshot
+              to the vault-snapshots bucket: check kubectl logs -n vault job/{{ $labels.job_name }} --all-containers.
+
+        - alert: VaultSnapshotTooOld
+          expr: >-
+            time() - max by (namespace, cronjob)
+            (kube_cronjob_status_last_successful_time{namespace="vault", cronjob="vault-snapshot"}) > 13 * 3600
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Last successful Vault raft snapshot is older than 13 hours"
+            description: "CronJob vault/vault-snapshot runs every 6 hours and has missed at least two runs in a row."
+
+        - alert: VaultSnapshotNeverSucceeded
+          expr: >-
+            kube_cronjob_info{namespace="vault", cronjob="vault-snapshot"}
+            unless on (namespace, cronjob) kube_cronjob_status_last_successful_time{namespace="vault", cronjob="vault-snapshot"}
+          for: 13h
+          labels:
+            severity: warning
+          annotations:
+            summary: "CronJob vault/vault-snapshot has no successful run"
+            description: "No raft snapshot has been taken since the CronJob was created 13 hours ago or more."

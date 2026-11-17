@@ -30,3 +30,11 @@ template:
             memory: 512Mi
           limits:
             memory: 1Gi
+        volumeMounts:
+          - name: vault-ca
+            mountPath: /etc/vault-ca
+            readOnly: true
+    volumes:
+      - name: vault-ca
+        configMap:
+          name: vault-ca

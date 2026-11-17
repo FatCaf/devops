@@ -18,3 +18,24 @@ spec:
           text: '{{ get .Secrets "password" }}'
         rabbitmq-erlang-cookie:
           text: '{{ get .Secrets "erlang_cookie" }}'
+        definitions-admin.json:
+          text: |
+            {
+              "vhosts": [{"name": "/"}],
+              "users": [
+                {
+                  "name": {{ get .Secrets "username" | toJson }},
+                  "password": {{ get .Secrets "password" | toJson }},
+                  "tags": "administrator"
+                }
+              ],
+              "permissions": [
+                {
+                  "user": {{ get .Secrets "username" | toJson }},
+                  "vhost": "/",
+                  "configure": ".*",
+                  "write": ".*",
+                  "read": ".*"
+                }
+              ]
+            }

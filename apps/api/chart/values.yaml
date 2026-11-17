@@ -68,9 +68,11 @@ vault:
   enabled: true
   role: tasks-api
   agentServiceAccountTokenVolumeName: vault-token
+  tlsSecret: vault-ca
+  caCert: /vault/tls/ca.crt
   credsPath: database/creds/tasks-api
   redisSecretPath: secret/data/redis
-  rabbitmqSecretPath: secret/data/rabbitmq
+  rabbitmqSecretPath: secret/data/rabbitmq-app
   agentResources:
     requests:
       cpu: 25m

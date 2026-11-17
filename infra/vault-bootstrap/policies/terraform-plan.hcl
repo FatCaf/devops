@@ -38,7 +38,7 @@ path "auth/kubernetes/role/*" {
   capabilities = ["read"]
 }
 
-path "secret/data/ci/terraform-state" {
+path "secret/data/ci/terraform-state-ro" {
   capabilities = ["read"]
 }
 

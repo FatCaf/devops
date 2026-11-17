@@ -1,32 +1,66 @@
+global:
+  tlsDisable: false
+
 injector:
   enabled: true
 
 server:
   standalone:
+    enabled: false
+  ha:
     enabled: true
-    config: |
-      ui = true
+    replicas: 1
+    disruptionBudget:
+      enabled: false
+    apiAddr: https://$(VAULT_K8S_POD_NAME).vault-internal:8200
+    raft:
+      enabled: true
+      setNodeId: true
+      config: |
+        ui = true
 
-      listener "tcp" {
-        address         = "[::]:8200"
-        cluster_address = "[::]:8201"
-        tls_disable     = 1
-      }
+        listener "tcp" {
+          address         = "[::]:8200"
+          cluster_address = "[::]:8201"
+          tls_disable     = 0
+          tls_cert_file   = "/vault/userconfig/vault-tls/tls.crt"
+          tls_key_file    = "/vault/userconfig/vault-tls/tls.key"
+          tls_min_version = "tls12"
+        }
 
-      storage "file" {
-        path = "/vault/data"
-      }
+        storage "raft" {
+          path = "/vault/data"
 
-      seal "transit" {
-        address         = "http://vault-kms.vault.svc:8200"
-        key_name        = "autounseal"
-        mount_path      = "transit/"
-        disable_renewal = "false"
-      }
+          retry_join {
+            leader_api_addr     = "https://vault-0.vault-internal:8200"
+            leader_ca_cert_file = "/vault/userconfig/vault-tls/ca.crt"
+          }
+        }
+
+        seal "transit" {
+          address         = "http://vault-kms.vault.svc:8200"
+          key_name        = "autounseal"
+          mount_path      = "transit/"
+          disable_renewal = "false"
+        }
+
+        service_registration "kubernetes" {}
+  extraEnvironmentVars:
+    VAULT_CACERT: /vault/userconfig/vault-tls/ca.crt
   extraSecretEnvironmentVars:
     - envName: VAULT_TOKEN
       secretName: vault-kms-token
       secretKey: token
+  extraVolumes:
+    - type: secret
+      name: vault-tls
+      defaultMode: 288
+  readinessProbe:
+    path: /v1/sys/health?standbyok=true&perfstandbyok=true
+  livenessProbe:
+    enabled: true
+    path: /v1/sys/health?standbyok=true&perfstandbyok=true&sealedcode=204&uninitcode=204
+    initialDelaySeconds: 60
   dataStorage:
     enabled: true
     size: 2Gi

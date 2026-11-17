@@ -2,8 +2,8 @@
 
 CRDS_CATALOG := https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
 KUBECONFORM := kubeconform -strict -summary -schema-location default -schema-location '$(CRDS_CATALOG)'
-MANIFEST_DIRS := k8s/base k8s/smoke-tests k8s/platform/postgres k8s/platform/postgres-restore k8s/platform/object-storage/backup
-PROMETHEUS_RULE_FILES := k8s/platform/postgres/prometheusrule.yaml
+MANIFEST_DIRS := k8s/base k8s/smoke-tests k8s/platform/postgres k8s/platform/postgres-restore k8s/platform/object-storage/backup k8s/platform/vault
+PROMETHEUS_RULE_FILES := k8s/platform/postgres/prometheusrule.yaml k8s/platform/vault/prometheusrule.yaml
 SHELL_SCRIPTS := $(wildcard scripts/*.sh)
 TERRAFORM_ROOT_MODULES := infra/vault-bootstrap infra/vault
 
