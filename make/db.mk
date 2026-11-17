@@ -1,4 +1,4 @@
-.PHONY: db-apply db-grants db-migrate db-migration-new db-status db-psql db-backup db-backups db-wal db-wal-switch db-now db-restore-drill db-restore-status db-restore-psql db-restore-clean
+.PHONY: db-apply db-grants db-grants-check db-migrate db-migration-new db-status db-psql db-backup db-backups db-wal db-wal-switch db-now db-restore-drill db-restore-status db-restore-psql db-restore-clean
 
 BARMAN_PLUGIN := barman-cloud.cloudnative-pg.io
 CLEAN_TARGET_TIME = $(shell printf '%s' '$(TARGET_TIME)' | tr -d '\r\n ')
@@ -11,6 +11,12 @@ db-grants: ## Apply idempotent membership options for vault and default privileg
 	@kubectl exec -i -n database \
 		"$$(kubectl get pod -n database -l cnpg.io/cluster=pg,cnpg.io/instanceRole=primary -o name)" \
 		-c postgres -- psql -v ON_ERROR_STOP=1 -d tasks_db < k8s/platform/postgres/sql/tasks_rw.sql
+
+db-grants-check: ## Show vault memberships; expect admin=t inherit=f set=f on tasks_rw and tasks_app, grantor postgres
+	@kubectl exec -i -n database \
+		"$$(kubectl get pod -n database -l cnpg.io/cluster=pg,cnpg.io/instanceRole=primary -o name)" \
+		-c postgres -- psql -v ON_ERROR_STOP=1 -d tasks_db -c \
+		"SELECT r.rolname AS role, g.rolname AS grantor, am.admin_option AS admin, am.inherit_option AS inherit, am.set_option AS set, m.rolinherit AS vault_rolinherit FROM pg_auth_members am JOIN pg_roles r ON r.oid = am.roleid JOIN pg_roles m ON m.oid = am.member JOIN pg_roles g ON g.oid = am.grantor WHERE m.rolname = 'vault' ORDER BY r.rolname, g.rolname;"
 
 db-migrate: ## Run Alembic migrations with DB_* env (e.g. DB_RW_HOST=127.0.0.1 via kubectl port-forward svc/pg-rw -n database 5432)
 	cd apps/api && uv run alembic upgrade head
