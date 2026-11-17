@@ -34,7 +34,12 @@ extraVolumes:
 
 extraVolumeMounts:
   - name: definitions
-    mountPath: /etc/rabbitmq-definitions
+    mountPath: /etc/rabbitmq-definitions/admin.json
+    subPath: admin.json
+    readOnly: true
+  - name: definitions
+    mountPath: /etc/rabbitmq-definitions/app.json
+    subPath: app.json
     readOnly: true
 
 replicaCount: 1

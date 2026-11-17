@@ -3,6 +3,7 @@ global:
 
 injector:
   enabled: true
+  affinity: ""
 
 server:
   standalone:
