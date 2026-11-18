@@ -14,7 +14,9 @@ redis-apply: ## Apply Redis network policies, dashboard, and helmfile release
 test-redis: ## Test Redis pod health, exporter metrics, and network policies
 	kubectl wait --for=condition=Ready pod -n cache -l app.kubernetes.io/name=redis --timeout=60s
 	@echo "Verifying redis-cli ping inside pod..."
-	@kubectl exec -n cache redis-master-0 -c redis -- redis-cli -a "$$(kubectl get secret redis-password -n cache -o jsonpath='{.data.password}' | base64 -d)" ping | grep -q "PONG" && echo "Redis ping: OK"
+	@kubectl get secret redis-password -n cache -o jsonpath='{.data.password}' | base64 -d \
+		| kubectl exec -i -n cache redis-master-0 -c redis -- sh -c 'read -r REDISCLI_AUTH; export REDISCLI_AUTH; exec redis-cli ping' \
+		| grep -q "PONG" && echo "Redis ping: OK" || { echo "FAIL: redis-cli ping did not return PONG"; exit 1; }
 	@echo "Verifying Prometheus redis-exporter scraping..."
 	@kubectl get --raw '/api/v1/namespaces/monitoring/services/http:kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=redis_up' \
 		| jq -e '[.data.result[] | select(.value[1] == "1")] | length >= 1' >/dev/null \
