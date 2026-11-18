@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from tasks_api.config import (
+    DEFAULT_MAX_RETRY_ATTEMPTS,
     ConfigError,
     Credential,
     load_database_settings,
@@ -11,6 +12,7 @@ from tasks_api.config import (
     load_worker_settings,
 )
 from tasks_api.database import build_conninfo, credentials_provider
+from tasks_api.worker import TaskProcessor
 
 BASE_ENV = {
     "DB_RW_HOST": "pg-rw.database.svc",
@@ -137,3 +139,20 @@ def test_worker_settings_defaults_and_overrides() -> None:
     assert defaults.stale_pending_seconds == 120
     assert custom.stale_pending_seconds == 30
     assert defaults.max_retry_attempts == 30
+
+
+@pytest.mark.parametrize("attempts", ["0", "1"])
+def test_worker_settings_reject_retry_budget_without_a_retry(attempts: str) -> None:
+    with pytest.raises(ConfigError, match="WORKER_MAX_RETRY_ATTEMPTS"):
+        load_worker_settings({"WORKER_MAX_RETRY_ATTEMPTS": attempts})
+
+
+def test_worker_settings_accept_smallest_retry_budget() -> None:
+    settings = load_worker_settings({"WORKER_MAX_RETRY_ATTEMPTS": "2"})
+
+    assert settings.max_retry_attempts == 2
+
+
+def test_worker_retry_default_has_single_source() -> None:
+    assert load_worker_settings({}).max_retry_attempts == DEFAULT_MAX_RETRY_ATTEMPTS
+    assert TaskProcessor.__init__.__defaults__ == (DEFAULT_MAX_RETRY_ATTEMPTS,)

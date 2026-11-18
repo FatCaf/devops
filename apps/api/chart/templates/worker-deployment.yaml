@@ -114,8 +114,10 @@ spec:
               value: {{ .Values.worker.stalePendingSeconds | quote }}
             - name: WORKER_SWEEP_INTERVAL_SECONDS
               value: {{ .Values.worker.sweepIntervalSeconds | quote }}
+            {{- with .Values.worker.maxRetryAttempts }}
             - name: WORKER_MAX_RETRY_ATTEMPTS
-              value: {{ .Values.worker.maxRetryAttempts | quote }}
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.redis.enabled }}
             - name: REDIS_HOST
               value: {{ .Values.redis.host | quote }}

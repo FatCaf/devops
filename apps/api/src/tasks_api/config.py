@@ -89,6 +89,10 @@ class RabbitMQSettings:
         return f"amqp://{user}:{password}@{self.host}:{self.port}/"
 
 
+DEFAULT_MAX_RETRY_ATTEMPTS = 30
+MIN_RETRY_ATTEMPTS = 2
+
+
 @dataclass(frozen=True)
 class WorkerSettings:
     work_seconds: float
@@ -238,6 +242,9 @@ def load_rabbitmq_settings(env: Mapping[str, str]) -> RabbitMQSettings:
 
 
 def load_worker_settings(env: Mapping[str, str]) -> WorkerSettings:
+    max_retry_attempts = _number(env, "WORKER_MAX_RETRY_ATTEMPTS", DEFAULT_MAX_RETRY_ATTEMPTS, int)
+    if max_retry_attempts < MIN_RETRY_ATTEMPTS:
+        raise ConfigError(f"WORKER_MAX_RETRY_ATTEMPTS must be >= {MIN_RETRY_ATTEMPTS}")
     return WorkerSettings(
         work_seconds=_number(env, "WORKER_WORK_SECONDS", 1.0, float),
         retry_delay_seconds=_number(env, "WORKER_RETRY_DELAY_SECONDS", 2.0, float),
@@ -245,7 +252,7 @@ def load_worker_settings(env: Mapping[str, str]) -> WorkerSettings:
         sweep_interval_seconds=_number(env, "WORKER_SWEEP_INTERVAL_SECONDS", 60.0, float),
         stale_pending_seconds=_number(env, "WORKER_STALE_PENDING_SECONDS", 120.0, float),
         sweep_batch_size=_number(env, "WORKER_SWEEP_BATCH_SIZE", 100, int),
-        max_retry_attempts=_number(env, "WORKER_MAX_RETRY_ATTEMPTS", 30, int),
+        max_retry_attempts=max_retry_attempts,
     )
 
 
