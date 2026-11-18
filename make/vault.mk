@@ -1,4 +1,4 @@
-.PHONY: vault-apply vault-ca-sync vault-status vault-kms-unseal vault-ui vault-bootstrap vault-admin-login vault-snapshot-now vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
+.PHONY: vault-apply vault-ca-sync vault-status vault-kms-unseal vault-ui vault-bootstrap vault-ensure vault-terraform vault-tf-apply-bootstrap vault-tf-apply-infra vault-kv-seed vault-admin-login vault-snapshot-now vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
 
 VAULT_TF_DIR ?= infra/vault-bootstrap
 VAULT_USER ?= $(USER)
@@ -33,8 +33,26 @@ vault-kms-unseal: ## Unseal vault-kms (prompts for the key)
 vault-ui: ## Port-forward primary Vault to https://127.0.0.1:8200 (keep it open, trust the CA in .vault/ca.crt)
 	kubectl port-forward -n vault svc/vault 8200:8200
 
-vault-bootstrap: ## Init both Vaults on a fresh cluster, keys go to *.vault-init.json
+vault-bootstrap: ## Init both Vaults on a fresh cluster, keys go to *.vault-init.json (old ones move to ~/vault-backups)
 	./scripts/vault-bootstrap.sh
+
+vault-ensure: ## Run vault-bootstrap unless vault-0 is already initialised and unsealed
+	@if kubectl exec -n vault vault-0 -c vault -- vault status -format=json 2>/dev/null | jq -e '.initialized and (.sealed | not)' >/dev/null; then \
+		echo "vault-0 is initialised and unsealed, skipping bootstrap"; \
+	else \
+		./scripts/vault-bootstrap.sh; \
+	fi
+
+vault-terraform: vault-tf-apply-bootstrap vault-tf-apply-infra ## Apply both Vault Terraform modules non-interactively with the root token
+
+vault-tf-apply-bootstrap: ## Apply infra/vault-bootstrap (audit, admin + TOTP enrolment, GitHub OIDC); admin password in .vault/
+	@./scripts/vault-terraform.sh infra/vault-bootstrap
+
+vault-tf-apply-infra: ## Apply infra/vault (KV, k8s auth, DB engine); sets the postgres vault password on first run
+	@./scripts/vault-terraform.sh infra/vault
+
+vault-kv-seed: ## Seed KV: generated redis/rabbitmq secrets if absent, bootstrap.env secrets, scoped CI state keys
+	@./scripts/vault-kv-seed.sh
 
 vault-admin-login: ## Break-glass: log in to vault-0 with userpass + TOTP, token goes to ~/.vault-token
 	VAULT_ADDR=https://127.0.0.1:18200 $(TUNNELS) vault login -method=userpass username="$(VAULT_USER)"

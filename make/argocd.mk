@@ -1,4 +1,4 @@
-.PHONY: argocd-ui argocd-password argocd-status argocd-sync argocd-apply
+.PHONY: argocd-ui argocd-password argocd-status argocd-sync argocd-apply argocd-wait
 
 argocd-ui: ## Open ArgoCD UI via port-forward (http://localhost:8080)
 	kubectl port-forward svc/argocd-server -n argocd 8080:443
@@ -17,3 +17,7 @@ argocd-apply: ## Apply ArgoCD VSO auth, repo secret sync, and Application manife
 	kubectl apply -f k8s/platform/argocd/vss-repo.yaml
 	kubectl apply -k k8s/apps/tasks-api/vso
 	kubectl apply -f k8s/apps/tasks-api/argocd-app.yaml
+
+argocd-wait: ## Wait until the tasks-api Application is Synced and Healthy (migration hook done)
+	kubectl wait --for=jsonpath='{.status.sync.status}'=Synced application/tasks-api -n argocd --timeout=600s
+	kubectl wait --for=jsonpath='{.status.health.status}'=Healthy application/tasks-api -n argocd --timeout=600s
