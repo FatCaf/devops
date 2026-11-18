@@ -9,7 +9,14 @@ RABBITMQ_ADMIN_USER="admin"
 RABBITMQ_APP_USER="tasks_app"
 
 kv_exists() {
-  vault_pod kv metadata get -format=json "secret/$1" >/dev/null 2>&1
+  local output
+  if output="$(vault_pod kv metadata get -format=json "secret/$1" 2>&1)"; then
+    return 0
+  fi
+  if printf '%s' "$output" | grep -q 'No value found'; then
+    return 1
+  fi
+  fail "could not check secret/$1 in Vault, refusing to regenerate it"
 }
 
 kv_put_from_stdin() {
