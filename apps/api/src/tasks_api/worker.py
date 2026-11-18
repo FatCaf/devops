@@ -13,6 +13,7 @@ from aio_pika.abc import AbstractIncomingMessage
 
 from tasks_api.cache import CacheService
 from tasks_api.config import (
+    DEFAULT_MAX_RETRY_ATTEMPTS,
     load_database_settings,
     load_log_level,
     load_rabbitmq_settings,
@@ -40,7 +41,6 @@ COMPLETABLE_STATUSES = (IN_PROGRESS,)
 FAILABLE_STATUSES = (PENDING, IN_PROGRESS)
 DELIVERY_COUNT_HEADER = "x-delivery-count"
 TASK_ATTEMPT_HEADER = "x-task-attempt"
-DEFAULT_MAX_RETRY_ATTEMPTS = 30
 EXIT_OK = 0
 EXIT_STARTUP_FAILED = 1
 
