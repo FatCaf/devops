@@ -3,4 +3,4 @@ name: tasks-api
 description: Helm chart for Tasks API with Vault dynamic DB secrets
 type: application
 version: 0.1.0
-appVersion: "f9ba9d2"
+appVersion: "8c8933a"
