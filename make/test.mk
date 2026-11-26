@@ -115,12 +115,12 @@ test-arc: ## ARC controller available, listener Ready, runner scale set register
 		|| { echo "FAIL: no AutoscalingRunnerSet in arc-runners (make arc-runners-apply)"; exit 1; }
 	@echo "ARC controller and listener ready, runner scale set present"
 
-test-argocd: ## ArgoCD is available and Application tasks-api is Synced and Healthy
+test-argocd: ## ArgoCD is available, tasks-api is Synced and every resource except the Ingress is Healthy
 	kubectl wait --for=condition=Available deploy --all -n argocd --timeout=120s
 	@kubectl get application tasks-api -n argocd -o json \
-		| jq -e '.status.sync.status == "Synced" and .status.health.status == "Healthy"' >/dev/null \
-		|| { kubectl get application tasks-api -n argocd; echo "FAIL: tasks-api is not Synced and Healthy"; exit 1; }
-	@echo "ArgoCD tasks-api Synced and Healthy"
+		| jq -e '.status.sync.status == "Synced" and all(.status.resources[] | select(.kind != "Ingress"); (.health.status // "Healthy") == "Healthy")' >/dev/null \
+		|| { kubectl get application tasks-api -n argocd; echo "FAIL: tasks-api is not Synced or has unhealthy resources"; exit 1; }
+	@echo "ArgoCD tasks-api Synced, resources Healthy (Ingress health needs make tunnel)"
 
 test-workloads: ## tasks-api and its worker are available and the worker consumes the tasks queue
 	kubectl wait --for=condition=Available deploy/tasks-api deploy/tasks-api-worker -n application --timeout=120s

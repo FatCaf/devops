@@ -41,11 +41,57 @@ export_root_token() {
   export VAULT_TOKEN
 }
 
-terraform_apply() {
+terraform_init() {
   log "terraform init $MODULE"
   "$TUNNELS" terraform -chdir="$ROOT_DIR/$MODULE" init -input=false >/dev/null
+}
+
+terraform_apply() {
   log "terraform apply $MODULE"
   "$TUNNELS" terraform -chdir="$ROOT_DIR/$MODULE" apply -input=false -auto-approve
+}
+
+terraform_state_has() {
+  "$TUNNELS" terraform -chdir="$ROOT_DIR/$MODULE" state list 2>/dev/null | grep -qxF "$1"
+}
+
+terraform_import() {
+  log "Adopting existing $1 into Terraform state"
+  "$TUNNELS" terraform -chdir="$ROOT_DIR/$MODULE" import -input=false "$1" "$2" >/dev/null
+}
+
+admin_username() {
+  local username
+  username="$(sed -n 's/^admin_username[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$ROOT_DIR/$MODULE/terraform.tfvars")"
+  [[ -n "$username" ]] || fail "admin_username is not set in $MODULE/terraform.tfvars"
+  printf '%s' "$username"
+}
+
+read_admin_entity() {
+  local output
+  if output="$(vault_pod read -format=json "identity/entity/name/$1" 2>&1)"; then
+    printf '%s' "$output"
+    return 0
+  fi
+  if printf '%s' "$output" | grep -q 'No value found'; then
+    return 0
+  fi
+  fail "could not read identity entity $1 from Vault"
+}
+
+adopt_existing_admin_identity() {
+  local username entity entity_id alias_id
+  username="$(admin_username)"
+  entity="$(read_admin_entity "$username")"
+  [[ -n "$entity" ]] || return 0
+  entity_id="$(printf '%s' "$entity" | jq -r '.data.id')"
+  if ! terraform_state_has vault_identity_entity.admin; then
+    terraform_import vault_identity_entity.admin "$entity_id"
+  fi
+  alias_id="$(printf '%s' "$entity" | jq -r '[.data.aliases[]? | select(.mount_type == "userpass")][0].id // empty')"
+  if [[ -n "$alias_id" ]] && ! terraform_state_has vault_identity_entity_alias.admin; then
+    terraform_import vault_identity_entity_alias.admin "$alias_id"
+  fi
 }
 
 ensure_admin_password() {
@@ -111,6 +157,8 @@ case "$MODULE" in
     export_root_token
     require_vault_root
     ensure_admin_password
+    terraform_init
+    adopt_existing_admin_identity
     terraform_apply
     enroll_admin_totp
     ;;
@@ -123,6 +171,7 @@ case "$MODULE" in
     else
       set_pg_vault_password
     fi
+    terraform_init
     terraform_apply
     ;;
   *)

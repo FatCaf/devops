@@ -18,6 +18,7 @@ argocd-apply: ## Apply ArgoCD VSO auth, repo secret sync, and Application manife
 	kubectl apply -k k8s/apps/tasks-api/vso
 	kubectl apply -f k8s/apps/tasks-api/argocd-app.yaml
 
-argocd-wait: ## Wait until the tasks-api Application is Synced and Healthy (migration hook done)
+argocd-wait: ## Wait until tasks-api is Synced, its sync (migration hook) succeeded and its Deployments are Available
 	kubectl wait --for=jsonpath='{.status.sync.status}'=Synced application/tasks-api -n argocd --timeout=600s
-	kubectl wait --for=jsonpath='{.status.health.status}'=Healthy application/tasks-api -n argocd --timeout=600s
+	kubectl wait --for=jsonpath='{.status.operationState.phase}'=Succeeded application/tasks-api -n argocd --timeout=600s
+	kubectl wait --for=condition=Available deploy --all -n application --timeout=300s

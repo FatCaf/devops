@@ -23,7 +23,7 @@ check() {
 }
 
 auth_mounts_present() {
-  vault_pod auth list -format=json | jq -e --argjson want "$EXPECTED_AUTH_MOUNTS" '. as $mounts | all($want[]; $mounts | has(.))' >/dev/null
+  vault_pod auth list -format=json | jq -e --argjson want "$EXPECTED_AUTH_MOUNTS" '($want - keys) == []' >/dev/null
 }
 
 audit_device_enabled() {
