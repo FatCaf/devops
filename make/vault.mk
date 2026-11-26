@@ -39,9 +39,13 @@ vault-ui: ## Port-forward primary Vault to https://127.0.0.1:8200 (keep it open,
 vault-bootstrap: ## Init both Vaults on a fresh cluster, keys and root tokens go to the login Keychain
 	./scripts/vault-bootstrap.sh
 
-vault-ensure: ## Run vault-bootstrap unless vault-0 is already initialised and unsealed
-	@if kubectl exec -n vault vault-0 -c vault -- vault status -format=json 2>/dev/null | jq -e '.initialized and (.sealed | not)' >/dev/null; then \
+vault-ensure: ## Bootstrap an uninitialised vault-0, resume a sealed one, skip an unsealed one
+	@status="$$(kubectl exec -n vault vault-0 -c vault -- vault status -format=json 2>/dev/null || true)"; \
+	if printf '%s' "$$status" | jq -e '.initialized and (.sealed | not)' >/dev/null 2>&1; then \
 		echo "vault-0 is initialised and unsealed, skipping bootstrap"; \
+	elif printf '%s' "$$status" | jq -e '.initialized' >/dev/null 2>&1; then \
+		echo "vault-0 is initialised but sealed, running vault-resume"; \
+		./scripts/vault-resume.sh; \
 	else \
 		./scripts/vault-bootstrap.sh; \
 	fi

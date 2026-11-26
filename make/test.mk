@@ -5,7 +5,7 @@ PROM_API := /api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometh
 TEST_STEPS := test-cluster test-helm test-traefik test-certs test-vault test-vault-raft test-vault-config test-vso \
 	test-vault-snapshot test-vault-kms-backup test-monitoring test-alerts test-storage test-db test-db-grants test-backup \
 	test-redis test-rabbitmq test-arc test-argocd test-workloads
-EXPECTED_VAULT_STATIC_SECRETS := 6
+EXPECTED_VAULT_STATIC_SECRETS := $(shell grep -rhE '^kind: VaultStaticSecret$$' k8s | wc -l | tr -d ' ')
 
 test: $(TEST_STEPS) ## Run all non-destructive checks (drills test-queue, test-pitr, test-failover stay separate)
 	@echo "ALL CHECKS PASSED"
@@ -40,18 +40,23 @@ test-vault: ## vault-kms unsealed, vault-0 unsealed via transit
 		|| { echo "FAIL: vault-0 is sealed, not initialized or not on transit seal"; exit 1; }
 	@echo "vault-kms and vault-0 are unsealed, vault-0 uses transit"
 
-test-vault-raft: ## vault-0 runs on Raft with HA and answers over TLS verified by the cert-manager CA
+test-vault-raft: ## vault-0 runs on Raft with HA; vault-active and vault-kms services pass TLS verification with the vault CA
 	@kubectl exec -n vault vault-0 -c vault -- vault status -format=json \
 		| jq -e '.storage_type == "raft" and .ha_enabled == true and ((.leader_address // "") | startswith("https://"))' >/dev/null \
-		|| { echo "FAIL: vault-0 is not a Raft HA node with an https leader address (TLS or CA broken?)"; exit 1; }
-	@echo "vault-0 on Raft, HA leader over https, TLS verified with VAULT_CACERT"
+		|| { echo "FAIL: vault-0 is not a Raft HA node with an https leader address"; exit 1; }
+	@for target in https://127.0.0.1:8200,vault-active.vault.svc https://vault-kms.vault.svc:8200,vault-kms.vault.svc; do \
+		kubectl exec -n vault vault-0 -c vault -- env VAULT_ADDR="$${target%%,*}" VAULT_TLS_SERVER_NAME="$${target#*,}" \
+			VAULT_CACERT=/vault/userconfig/vault-tls/ca.crt vault status -format=json >/dev/null 2>&1 || [ $$? -eq 2 ] \
+			|| { echo "FAIL: TLS verification of $${target#*,} at $${target%%,*} with the vault CA failed"; exit 1; }; \
+	done
+	@echo "vault-0 on Raft with HA; vault-active and vault-kms verified over TLS with the vault CA"
 
 test-vault-config: ## Vault auth methods, audit, k8s roles, TOTP, KV paths and dynamic DB credentials (needs the vault-0-root Keychain item)
 	@./scripts/test-vault-config.sh
 
 test-vso: ## Every VaultStaticSecret is Ready and its destination Secret exists
 	@kubectl get vaultstaticsecrets -A -o json \
-		| jq -e --argjson want $(EXPECTED_VAULT_STATIC_SECRETS) '(.items | length) >= $$want and all(.items[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"))' >/dev/null \
+		| jq -e --argjson want $(EXPECTED_VAULT_STATIC_SECRETS) '(.items | length) == $$want and all(.items[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"))' >/dev/null \
 		|| { kubectl get vaultstaticsecrets -A; echo "FAIL: expected $(EXPECTED_VAULT_STATIC_SECRETS) Ready VaultStaticSecrets"; exit 1; }
 	@for target in $$(kubectl get vaultstaticsecrets -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.spec.destination.name}{" "}{end}'); do \
 		kubectl get secret -n "$${target%%/*}" "$${target#*/}" >/dev/null || { echo "FAIL: secret $$target is missing"; exit 1; }; \

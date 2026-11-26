@@ -68,6 +68,7 @@ jobs:
           curl -sSfL "${release_url}/shellcheck-${version}.linux.x86_64.tar.xz" | tar xJ
           sudo mv "shellcheck-${version}/shellcheck" /usr/local/bin/
       - run: make lint-scripts
+      - run: make test-scripts
 
   gitleaks:
     runs-on: ubuntu-latest

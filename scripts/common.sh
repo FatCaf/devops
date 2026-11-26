@@ -10,6 +10,8 @@ KMS_UNSEAL_KEYCHAIN_ITEM=vault-kms-0-unseal
 KMS_ROOT_KEYCHAIN_ITEM=vault-kms-0-root
 PRIMARY_RECOVERY_KEYCHAIN_ITEM=vault-0-recovery
 PRIMARY_ROOT_KEYCHAIN_ITEM=vault-0-root
+VAULT_NOT_FOUND_MESSAGE='No value found at'
+VAULT_LOOKUP_ABSENT=3
 BOOTSTRAP_ENV_FILE="${BOOTSTRAP_ENV:-$ROOT_DIR/bootstrap.env}"
 BOOTSTRAP_ENV_KEYS=(
   GITHUB_APP_ID
@@ -92,6 +94,16 @@ missing_bootstrap_env_keys() {
 }
 
 root_token() { keychain_read "$PRIMARY_ROOT_KEYCHAIN_ITEM"; }
+
+vault_pod_lookup() {
+  local output
+  if output="$(vault_pod "$@" 2>&1)"; then
+    printf '%s' "$output"
+    return 0
+  fi
+  [[ "$output" == *"$VAULT_NOT_FOUND_MESSAGE"* ]] && return "$VAULT_LOOKUP_ABSENT"
+  fail "vault $1 $2 failed: ${output##*$'\n'}"
+}
 
 vault_pod() {
   root_token | kubectl exec -i -n vault vault-0 -c vault -- \

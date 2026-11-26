@@ -67,23 +67,14 @@ admin_username() {
   printf '%s' "$username"
 }
 
-read_admin_entity() {
-  local output
-  if output="$(vault_pod read -format=json "identity/entity/name/$1" 2>&1)"; then
-    printf '%s' "$output"
-    return 0
-  fi
-  if printf '%s' "$output" | grep -q 'No value found'; then
-    return 0
-  fi
-  fail "could not read identity entity $1 from Vault"
-}
 
 adopt_existing_admin_identity() {
   local username entity entity_id alias_id
   username="$(admin_username)"
-  entity="$(read_admin_entity "$username")"
-  [[ -n "$entity" ]] || return 0
+  local status=0
+  entity="$(vault_pod_lookup read -format=json "identity/entity/name/$username")" || status=$?
+  (( status == VAULT_LOOKUP_ABSENT )) && return 0
+  (( status == 0 )) || exit "$status"
   entity_id="$(printf '%s' "$entity" | jq -r '.data.id')"
   if ! terraform_state_has vault_identity_entity.admin; then
     terraform_import vault_identity_entity.admin "$entity_id"
@@ -132,17 +123,14 @@ database_connection_exists() {
   vault_pod read -format=json database/config/tasks-db >/dev/null 2>&1
 }
 
-wait_for_vault_role() {
-  local waited=0
-  until [[ "$(psql_primary -d tasks_db -Atc "SELECT count(*) FROM pg_roles WHERE rolname = 'vault'" 2>/dev/null)" == 1 ]]; do
-    (( waited >= 300 )) && fail "postgres role vault does not exist after 300s (make db-apply)"
-    sleep 5; waited=$((waited + 5))
-  done
+require_vault_role() {
+  [[ "$(psql_primary -d tasks_db -Atc "SELECT count(*) FROM pg_roles WHERE rolname = 'vault'")" == 1 ]] \
+    || fail "postgres role vault does not exist yet (make db-roles-wait)"
 }
 
 set_pg_vault_password() {
   local password verifier
-  wait_for_vault_role
+  require_vault_role
   password="$(openssl rand -hex 32)"
   verifier="$(SCRAM_PASSWORD="$password" scram_verifier)"
   printf "ALTER ROLE vault WITH PASSWORD '%s';\n" "$verifier" | psql_primary -d tasks_db
