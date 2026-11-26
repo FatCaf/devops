@@ -53,7 +53,7 @@ make up
 | `storage-apply` | RustFS, buckets, IAM policies, scoped users and their consumer secrets |
 | `vault-apply` | Vault NetworkPolicies, cert-manager TLS, snapshot CronJob, alerts, CA copied to consumer namespaces |
 | `platform-vault-apply` | Primary Vault release (`phase: vault`) |
-| `vault-ensure` | `vault-bootstrap` unless vault-0 is already initialised: inits vault-kms, transit auto-unseal, inits vault-0; the vault-kms unseal key and root token go to the login Keychain (items `vault-kms-0-unseal` and `vault-kms-0-root`, account `devops-practice`), primary keys to `primary.vault-init.json`. Init files of a previous cluster are moved to `~/vault-backups/<UTC timestamp>/` first |
+| `vault-ensure` | `vault-bootstrap` unless vault-0 is already initialised: inits vault-kms, transit auto-unseal, inits vault-0; keys and root tokens go to the login Keychain, account `devops-practice`: `vault-kms-0-unseal`, `vault-kms-0-root`, `vault-0-recovery`, `vault-0-root`. Legacy `*.vault-init.json` files of a previous cluster are moved to `~/vault-backups/<UTC timestamp>/` first |
 | `db-apply`, `db-roles-wait`, `db-grants` | CNPG cluster, wait for managed roles, membership options for `vault` and default privileges for `tasks_rw` |
 | `vault-terraform` | Applies `infra/vault-bootstrap` then `infra/vault` with the root token and the scoped `terraform-state-rw` RustFS key. Generates the Vault admin password into `.vault/admin-password`, enrols the admin in TOTP (QR code in `.vault/admin-totp.png`), and on the first run sets a random password for the postgres `vault` role as a SCRAM verifier; Vault rotates it right after creating the connection |
 | `vault-kv-seed` | Generates `secret/redis`, `secret/rabbitmq` and `secret/rabbitmq-app` once, writes the `bootstrap.env` secrets, copies the scoped RustFS keys to `secret/ci/terraform-state` and `secret/ci/terraform-state-ro` for CI |
@@ -65,7 +65,7 @@ make up
 
 `platform-apply` still applies every Helm release at once for day-2 changes.
 
-All generated secrets and local files are never printed: Vault and Postgres receive them over stdin, `.vault/` and the init files are `0600`. Keep `primary.vault-init.json` in the repository root (it is gitignored) and copy both init files to Keychain; `vault-terraform`, `vault-kv-seed` and `test-vault-config` read the root token from it.
+All generated secrets and local files are never printed: Vault and Postgres receive them over stdin, `.vault/` is `0600`. Vault keys and root tokens live only in the login Keychain; `vault-terraform`, `vault-kv-seed` and `test-vault-config` read the root token from the `vault-0-root` item.
 
 ### Step 3. Start the network tunnel (separate terminal)
 On macOS with the Docker driver, `minikube tunnel` routes `LoadBalancer` traffic (Traefik on ports 80/443):
@@ -94,7 +94,7 @@ make vault-admin-login   # user admin_username from infra/vault-bootstrap/terraf
 | **ArgoCD UI** | `make argocd-ui` | `http://localhost:8080` | `admin` / Password: `make argocd-password` |
 | **Grafana** | `make monitoring-ui-grafana` | `http://localhost:3000` | `admin` / Password: `make grafana-password` |
 | **Prometheus** | `make monitoring-ui-prometheus` | `http://localhost:9090` | None |
-| **Vault UI** | `make vault-ui` | `https://localhost:8200` (self-signed CA: `make vault-ca-sync`, CA in `vault-ca` secret) | Userpass + TOTP (`make vault-admin-login`); break-glass: root token from `primary.vault-init.json` |
+| **Vault UI** | `make vault-ui` | `https://localhost:8200` (self-signed CA: `make vault-ca-sync`, CA in `vault-ca` secret) | Userpass + TOTP (`make vault-admin-login`); break-glass: root token from Keychain item `vault-0-root` |
 | **RustFS S3** | `make storage-ui` | `http://localhost:9001` | Keys from `kubectl get secret rustfs-root -n backup` |
 
 ---

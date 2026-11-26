@@ -33,7 +33,7 @@ Vault KMS (`vault-kms`, transit auto-unseal) остаётся на http и file 
 ```bash
 make vault-status                 # оба Vault unsealed, vault-0: Storage Type file
 kubectl get pods -n cert-manager  # cert-manager работает
-export VAULT_TOKEN=...            # токен администратора (make vault-admin-login или root из primary.vault-init.json)
+export VAULT_TOKEN=...            # токен администратора (make vault-admin-login или root из Keychain: security find-generic-password -s vault-0-root -a devops-practice -w)
 ```
 
 Нужны: `kubectl`, `helmfile`, `aws` CLI локально, доступ к ключу распечатывания `vault-kms` (Keychain, запись `vault-kms-0-unseal`).

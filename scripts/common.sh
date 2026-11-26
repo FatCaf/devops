@@ -8,6 +8,8 @@ LOCAL_VAULT_DIR="$ROOT_DIR/.vault"
 KEYCHAIN_ACCOUNT=devops-practice
 KMS_UNSEAL_KEYCHAIN_ITEM=vault-kms-0-unseal
 KMS_ROOT_KEYCHAIN_ITEM=vault-kms-0-root
+PRIMARY_RECOVERY_KEYCHAIN_ITEM=vault-0-recovery
+PRIMARY_ROOT_KEYCHAIN_ITEM=vault-0-root
 BOOTSTRAP_ENV_FILE="${BOOTSTRAP_ENV:-$ROOT_DIR/bootstrap.env}"
 BOOTSTRAP_ENV_KEYS=(
   GITHUB_APP_ID
@@ -89,10 +91,7 @@ missing_bootstrap_env_keys() {
   done
 }
 
-root_token() {
-  [[ -s "$PRIMARY_INIT_FILE" ]] || fail "$PRIMARY_INIT_FILE is missing; run make vault-bootstrap first"
-  jq -er '.root_token' "$PRIMARY_INIT_FILE" 2>/dev/null || fail "$PRIMARY_INIT_FILE has no root_token"
-}
+root_token() { keychain_read "$PRIMARY_ROOT_KEYCHAIN_ITEM"; }
 
 vault_pod() {
   root_token | kubectl exec -i -n vault vault-0 -c vault -- \
@@ -114,7 +113,7 @@ vault_pod_sh() {
 
 require_vault_root() {
   vault_pod token lookup -format=json >/dev/null 2>&1 \
-    || fail "cannot use the root token against vault-0 (is it unsealed and is $PRIMARY_INIT_FILE current?)"
+    || fail "cannot use the root token against vault-0 (is it unsealed and is Keychain item $PRIMARY_ROOT_KEYCHAIN_ITEM current?)"
 }
 
 pg_primary_pod() {

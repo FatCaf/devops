@@ -39,6 +39,15 @@ is_unsealed() {
   vault_status_json "$1" | jq -e '.sealed == false' >/dev/null
 }
 
+store_init_secrets() {
+  local init_json="$1" fallback_file="$2" key_item="$3" key_value="$4" root_item="$5" root_value="$6"
+  if ! ( printf '%s' "$key_value" | keychain_write "$key_item" \
+      && printf '%s' "$root_value" | keychain_write "$root_item" ); then
+    printf '%s\n' "$init_json" > "$fallback_file"
+    fail "could not store secrets in Keychain, saved the init output to $fallback_file instead"
+  fi
+}
+
 archive_previous_init_files() {
   local files=() file destination
   for file in "$KMS_INIT_FILE" "$PRIMARY_INIT_FILE"; do
@@ -64,11 +73,8 @@ KMS_UNSEAL_KEY="$(printf '%s' "$KMS_INIT_JSON" | jq -er '.unseal_keys_b64[0]')"
 KMS_ROOT_TOKEN="$(printf '%s' "$KMS_INIT_JSON" | jq -er '.root_token')"
 
 log "Storing vault-kms unseal key and root token in Keychain"
-if ! ( printf '%s' "$KMS_UNSEAL_KEY" | keychain_write "$KMS_UNSEAL_KEYCHAIN_ITEM" \
-    && printf '%s' "$KMS_ROOT_TOKEN" | keychain_write "$KMS_ROOT_KEYCHAIN_ITEM" ); then
-  printf '%s\n' "$KMS_INIT_JSON" > "$KMS_INIT_FILE"
-  fail "could not store vault-kms secrets in Keychain, saved them to $KMS_INIT_FILE instead"
-fi
+store_init_secrets "$KMS_INIT_JSON" "$KMS_INIT_FILE" \
+  "$KMS_UNSEAL_KEYCHAIN_ITEM" "$KMS_UNSEAL_KEY" "$KMS_ROOT_KEYCHAIN_ITEM" "$KMS_ROOT_TOKEN"
 
 log "Unsealing $KMS_POD"
 # shellcheck disable=SC2016
@@ -106,7 +112,13 @@ wait_for_vault_api "$PRIMARY_POD"
 is_initialized "$PRIMARY_POD" && fail "$PRIMARY_POD is already initialized"
 
 log "Initializing $PRIMARY_POD"
-kubectl exec -n "$NS" "$PRIMARY_POD" -- vault operator init -recovery-shares=1 -recovery-threshold=1 -format=json > "$PRIMARY_INIT_FILE"
+PRIMARY_INIT_JSON="$(kubectl exec -n "$NS" "$PRIMARY_POD" -- vault operator init -recovery-shares=1 -recovery-threshold=1 -format=json)"
+PRIMARY_RECOVERY_KEY="$(printf '%s' "$PRIMARY_INIT_JSON" | jq -er '.recovery_keys_b64[0]')"
+PRIMARY_ROOT_TOKEN="$(printf '%s' "$PRIMARY_INIT_JSON" | jq -er '.root_token')"
+
+log "Storing vault-0 recovery key and root token in Keychain"
+store_init_secrets "$PRIMARY_INIT_JSON" "$PRIMARY_INIT_FILE" \
+  "$PRIMARY_RECOVERY_KEYCHAIN_ITEM" "$PRIMARY_RECOVERY_KEY" "$PRIMARY_ROOT_KEYCHAIN_ITEM" "$PRIMARY_ROOT_TOKEN"
 
 log "Waiting for $PRIMARY_POD to auto-unseal"
 waited=0
@@ -123,9 +135,9 @@ Done. Secrets written:
   Keychain (login), account $KEYCHAIN_ACCOUNT:
     $KMS_UNSEAL_KEYCHAIN_ITEM   vault-kms unseal key
     $KMS_ROOT_KEYCHAIN_ITEM     vault-kms root token
-  $PRIMARY_INIT_FILE  primary recovery key + root token (chmod 600, gitignored)
+    $PRIMARY_RECOVERY_KEYCHAIN_ITEM     vault-0 recovery key
+    $PRIMARY_ROOT_KEYCHAIN_ITEM         vault-0 root token (break-glass; vault-terraform, vault-kv-seed and tests read it)
 
-make vault-terraform and make vault-kv-seed read the root token from the primary file,
-so keep it here. A later bootstrap on a fresh cluster moves it to
-$BACKUP_ROOT/<UTC timestamp>/ and overwrites the vault-kms Keychain items.
+A later bootstrap on a fresh cluster overwrites these Keychain items and moves
+legacy *.vault-init.json files to $BACKUP_ROOT/<UTC timestamp>/.
 EOF

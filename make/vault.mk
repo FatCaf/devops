@@ -36,7 +36,7 @@ vault-resume: ## After minikube start: unseal vault-kms with the key from Keycha
 vault-ui: ## Port-forward primary Vault to https://127.0.0.1:8200 (keep it open, trust the CA in .vault/ca.crt)
 	kubectl port-forward -n vault svc/vault 8200:8200
 
-vault-bootstrap: ## Init both Vaults on a fresh cluster, keys go to *.vault-init.json (old ones move to ~/vault-backups)
+vault-bootstrap: ## Init both Vaults on a fresh cluster, keys and root tokens go to the login Keychain
 	./scripts/vault-bootstrap.sh
 
 vault-ensure: ## Run vault-bootstrap unless vault-0 is already initialised and unsealed
