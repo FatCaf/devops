@@ -1,10 +1,11 @@
-.PHONY: lint lint-yaml lint-manifests lint-helm lint-rules lint-scripts lint-terraform
+.PHONY: lint lint-yaml lint-manifests lint-helm lint-rules lint-scripts test-scripts lint-terraform
 
 CRDS_CATALOG := https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
 KUBECONFORM := kubeconform -strict -summary -schema-location default -schema-location '$(CRDS_CATALOG)'
 MANIFEST_DIRS := k8s/base k8s/smoke-tests k8s/platform/postgres k8s/platform/postgres-restore k8s/platform/object-storage/backup k8s/platform/vault
 PROMETHEUS_RULE_FILES := k8s/platform/postgres/prometheusrule.yaml k8s/platform/vault/prometheusrule.yaml
-SHELL_SCRIPTS := $(wildcard scripts/*.sh)
+SHELL_SCRIPTS := $(wildcard scripts/*.sh scripts/tests/*.sh)
+SCRIPT_TESTS := $(wildcard scripts/tests/*-test.sh)
 TERRAFORM_ROOT_MODULES := infra/vault-bootstrap infra/vault
 
 lint: lint-yaml lint-manifests lint-helm lint-rules lint-scripts lint-terraform ## Run the same checks as CI locally
@@ -31,6 +32,9 @@ lint-rules: ## promtool check rules on every PrometheusRule spec
 lint-scripts: ## bash -n and shellcheck on scripts/*.sh
 	@set -eo pipefail; for script in $(SHELL_SCRIPTS); do bash -n "$$script"; done
 	shellcheck $(SHELL_SCRIPTS)
+
+test-scripts: ## Unit tests for shell helpers in scripts/tests, no cluster needed
+	@set -e; for test in $(SCRIPT_TESTS); do "$$test"; done
 
 lint-terraform: ## terraform fmt -check and validate every root module, no backend access
 	terraform fmt -check -recursive infra
