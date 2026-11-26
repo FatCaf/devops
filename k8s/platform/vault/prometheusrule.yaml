@@ -41,3 +41,38 @@ spec:
           annotations:
             summary: "CronJob vault/vault-snapshot has no successful run"
             description: "No raft snapshot has been taken since the CronJob was created 13 hours ago or more."
+
+    - name: vault-kms-backup.rules
+      rules:
+        - alert: VaultKmsBackupJobFailed
+          expr: max by (namespace, job_name) (kube_job_failed{namespace="vault", job_name=~"vault-kms-backup-.*", condition="true"}) > 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "vault-kms backup job {{ $labels.job_name }} failed"
+            description: >-
+              Job {{ $labels.namespace }}/{{ $labels.job_name }} did not archive or upload the vault-kms file backend
+              to the vault-kms-backups bucket: check kubectl logs -n vault job/{{ $labels.job_name }} --all-containers.
+
+        - alert: VaultKmsBackupTooOld
+          expr: >-
+            time() - max by (namespace, cronjob)
+            (kube_cronjob_status_last_successful_time{namespace="vault", cronjob="vault-kms-backup"}) > 49 * 3600
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Last successful vault-kms backup is older than 49 hours"
+            description: "CronJob vault/vault-kms-backup runs daily and has missed at least two runs in a row."
+
+        - alert: VaultKmsBackupNeverSucceeded
+          expr: >-
+            kube_cronjob_info{namespace="vault", cronjob="vault-kms-backup"}
+            unless on (namespace, cronjob) kube_cronjob_status_last_successful_time{namespace="vault", cronjob="vault-kms-backup"}
+          for: 25h
+          labels:
+            severity: warning
+          annotations:
+            summary: "CronJob vault/vault-kms-backup has no successful run"
+            description: "No vault-kms backup has been taken since the CronJob was created 25 hours ago or more."

@@ -36,7 +36,7 @@ spec:
                 policy=$(basename "$file" .json)
                 require_ok "$(admin PUT "add-canned-policy?name=$policy" --data-binary "@$file")" "policy $policy"
               done
-              bindings="pg-backups:pg-backups-rw vault-snapshots:vault-snapshots-rw"
+              bindings="pg-backups:pg-backups-rw vault-snapshots:vault-snapshots-rw vault-kms-backups:vault-kms-backups-rw"
               bindings="$bindings terraform-state-rw:terraform-state-rw terraform-state-ro:terraform-state-ro"
               for binding in $bindings; do
                 user="${binding%%:*}"; policy="${binding#*:}"

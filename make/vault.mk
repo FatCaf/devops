@@ -1,4 +1,4 @@
-.PHONY: vault-apply vault-ca-sync vault-status vault-kms-unseal vault-resume vault-ui vault-bootstrap vault-ensure vault-terraform vault-tf-apply-bootstrap vault-tf-apply-infra vault-kv-seed vault-admin-login vault-snapshot-now vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
+.PHONY: vault-apply vault-ca-sync vault-status vault-kms-unseal vault-resume vault-ui vault-bootstrap vault-ensure vault-terraform vault-tf-apply-bootstrap vault-tf-apply-infra vault-kv-seed vault-admin-login vault-snapshot-now vault-kms-backup-now vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
 
 VAULT_TF_DIR ?= infra/vault-bootstrap
 VAULT_USER ?= $(USER)
@@ -7,9 +7,9 @@ VAULT_CA_CONFIGMAP_NAMESPACES := arc-runners
 TUNNELS := ./scripts/with-vault-tunnels.sh
 LOCAL_TF_ENV := VAULT_ADDR=https://127.0.0.1:18200 AWS_ENDPOINT_URL_S3=http://127.0.0.1:19000
 
-vault-apply: ## Apply Vault network policies, cert-manager TLS, snapshot CronJob and alerts, then sync the CA
+vault-apply: ## Apply Vault network policies, cert-manager TLS (vault and vault-kms), snapshot and kms backup CronJobs and alerts, then sync the CA
 	kubectl apply -k k8s/platform/vault
-	kubectl wait --for=condition=Ready certificate/vault-ca certificate/vault-server -n vault --timeout=120s
+	kubectl wait --for=condition=Ready certificate/vault-ca certificate/vault-server certificate/vault-kms-server -n vault --timeout=120s
 	$(MAKE) vault-ca-sync
 
 vault-ca-sync: ## Copy the Vault CA certificate (public part only) to every namespace that talks to Vault
@@ -64,6 +64,13 @@ vault-snapshot-now: ## Run the raft snapshot CronJob once and wait for the uploa
 	@set -eo pipefail; \
 	job="vault-snapshot-manual-$$(date +%s)"; \
 	kubectl create job -n vault --from=cronjob/vault-snapshot "$$job"; \
+	kubectl wait --for=condition=complete "job/$$job" -n vault --timeout=600s; \
+	kubectl logs -n vault "job/$$job" --all-containers
+
+vault-kms-backup-now: ## Run the vault-kms file backend backup CronJob once and wait for the upload to RustFS
+	@set -eo pipefail; \
+	job="vault-kms-backup-manual-$$(date +%s)"; \
+	kubectl create job -n vault --from=cronjob/vault-kms-backup "$$job"; \
 	kubectl wait --for=condition=complete "job/$$job" -n vault --timeout=600s; \
 	kubectl logs -n vault "job/$$job" --all-containers
 

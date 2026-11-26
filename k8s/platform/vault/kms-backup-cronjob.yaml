@@ -1,0 +1,133 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault-kms-backup
+  namespace: vault
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: vault-kms-backup
+  namespace: vault
+spec:
+  schedule: "45 2 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: vault-kms-backup
+        spec:
+          serviceAccountName: vault-kms-backup
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/instance: vault-kms
+                      component: server
+                  topologyKey: kubernetes.io/hostname
+          initContainers:
+            - name: archive
+              image: hashicorp/vault:2.0.4
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  name="vault-kms-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+                  tar -czf "/backups/$name" -C /vault/data .
+                  tar -tzf "/backups/$name" >/dev/null
+                  cd /backups
+                  sha256sum "$name" > "$name.sha256"
+                  ls -l /backups
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - name: data
+                  mountPath: /vault/data
+                  readOnly: true
+                - name: backups
+                  mountPath: /backups
+          containers:
+            - name: upload
+              image: amazon/aws-cli:2.27.0
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  for file in /backups/*.tar.gz /backups/*.sha256; do
+                    key="$(basename "$file")"
+                    aws --endpoint-url "$S3_ENDPOINT" s3 cp "$file" "s3://$S3_BUCKET/$key"
+                    aws --endpoint-url "$S3_ENDPOINT" s3api head-object --bucket "$S3_BUCKET" --key "$key"
+                  done
+              env:
+                - name: S3_ENDPOINT
+                  value: http://rustfs.backup.svc.cluster.local:9000
+                - name: S3_BUCKET
+                  value: vault-kms-backups
+                - name: AWS_DEFAULT_REGION
+                  value: us-east-1
+                - name: HOME
+                  value: /tmp
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: vault-kms-backup-s3
+                      key: ACCESS_KEY_ID
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: vault-kms-backup-s3
+                      key: ACCESS_SECRET_KEY
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: data-vault-kms-0
+                readOnly: true
+            - name: backups
+              emptyDir:
+                sizeLimit: 256Mi
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi

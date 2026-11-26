@@ -1,9 +1,9 @@
-.PHONY: test test-cluster test-helm test-traefik test-certs test-vault test-vault-raft test-vault-config test-vso test-vault-snapshot test-monitoring test-db test-db-grants test-backup test-storage test-arc test-argocd test-workloads test-pitr test-alerts test-failover
+.PHONY: test test-cluster test-helm test-traefik test-certs test-vault test-vault-raft test-vault-config test-vso test-vault-snapshot test-vault-kms-backup test-monitoring test-db test-db-grants test-backup test-storage test-arc test-argocd test-workloads test-pitr test-alerts test-failover
 
 PROM_API := /api/v1/namespaces/monitoring/services/kube-prometheus-stack-prometheus:http-web/proxy/api/v1
 
 TEST_STEPS := test-cluster test-helm test-traefik test-certs test-vault test-vault-raft test-vault-config test-vso \
-	test-vault-snapshot test-monitoring test-alerts test-storage test-db test-db-grants test-backup \
+	test-vault-snapshot test-vault-kms-backup test-monitoring test-alerts test-storage test-db test-db-grants test-backup \
 	test-redis test-rabbitmq test-arc test-argocd test-workloads
 EXPECTED_VAULT_STATIC_SECRETS := 6
 
@@ -66,6 +66,14 @@ test-vault-snapshot: ## Snapshot CronJob is active and its latest finished Job s
 		|| { kubectl get jobs -n vault; echo "FAIL: latest finished vault-snapshot Job did not complete (make vault-snapshot-now)"; exit 1; }
 	@echo "vault-snapshot CronJob active, latest snapshot Job completed"
 
+test-vault-kms-backup: ## vault-kms backup CronJob is active and its latest finished Job succeeded
+	@kubectl get cronjob vault-kms-backup -n vault -o json | jq -e '.spec.suspend != true' >/dev/null \
+		|| { echo "FAIL: CronJob vault/vault-kms-backup is missing or suspended"; exit 1; }
+	@kubectl get jobs -n vault -o json \
+		| jq -e '[.items[] | select(any(.metadata.ownerReferences[]?; .kind == "CronJob" and .name == "vault-kms-backup")) | select(any(.status.conditions[]?; (.type == "Complete" or .type == "Failed") and .status == "True"))] | sort_by(.metadata.creationTimestamp) | last | any(.status.conditions[]?; .type == "Complete" and .status == "True")' >/dev/null \
+		|| { kubectl get jobs -n vault; echo "FAIL: latest finished vault-kms-backup Job did not complete (make vault-kms-backup-now)"; exit 1; }
+	@echo "vault-kms-backup CronJob active, latest kms backup Job completed"
+
 test-monitoring: ## Grafana/Prometheus ready, CNPG metrics scraped from all instances
 	kubectl wait --for=condition=Ready pod -n monitoring -l app.kubernetes.io/name=grafana --timeout=120s
 	kubectl wait --for=condition=Ready pod -n monitoring -l app.kubernetes.io/name=prometheus --timeout=120s
@@ -81,6 +89,8 @@ test-storage: ## RustFS rolled out, bucket and IAM jobs completed, consumers use
 		|| { echo "FAIL: database/pg-backup-s3 does not use RustFS user pg-backups (make storage-iam-sync)"; exit 1; }
 	@[ "$$(kubectl get secret vault-snapshot-s3 -n vault -o jsonpath='{.data.ACCESS_KEY_ID}' | base64 -d)" = vault-snapshots ] \
 		|| { echo "FAIL: vault/vault-snapshot-s3 does not use RustFS user vault-snapshots (make storage-iam-sync)"; exit 1; }
+	@[ "$$(kubectl get secret vault-kms-backup-s3 -n vault -o jsonpath='{.data.ACCESS_KEY_ID}' | base64 -d)" = vault-kms-backups ] \
+		|| { echo "FAIL: vault/vault-kms-backup-s3 does not use RustFS user vault-kms-backups (make storage-iam-sync)"; exit 1; }
 	@echo "RustFS ready, buckets and IAM users created, consumers use scoped users"
 
 test-db: ## Postgres cluster healthy with 3 ready instances and table tasks

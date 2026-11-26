@@ -16,7 +16,9 @@
 - Снапшоты: CronJob `vault/vault-snapshot` каждые 6 часов → бакет RustFS `vault-snapshots` (версионирование, ключ без
   удаления), алерты `VaultSnapshotJobFailed` / `VaultSnapshotTooOld` / `VaultSnapshotNeverSucceeded`.
 
-Vault KMS (`vault-kms`, transit auto-unseal) остаётся на http и file storage — его не трогаем.
+Vault KMS (`vault-kms`, transit auto-unseal) остаётся на file storage, но слушает только TLS: сертификат
+`vault-kms-server` (секрет `vault-kms-tls`, тот же CA `vault-ca`), `seal "transit"` у `vault-0` ходит на
+`https://vault-kms.vault.svc:8200` с `tls_ca_cert`. Его данные бэкапятся отдельно — см. раздел 6.1.
 
 ## Принятое окно простоя
 
@@ -254,8 +256,7 @@ revert-коммитом.
 ## 6. Восстановление из Raft-снапшота (`vault-snapshot-restore`)
 
 Снапшот зашифрован барьером и восстанавливается только тем же seal'ом: нужен работающий `vault-kms` с ключом
-transit `autounseal`. Без `vault-kms` снапшоты бесполезны — его данные (`data-vault-kms-0`) и
-ключ распечатывания из Keychain (`vault-kms-0-unseal`) нужно бэкапить отдельно.
+transit `autounseal`. Без `vault-kms` снапшоты бесполезны — его данные восстанавливаются по разделу 6.1.
 
 ```bash
 kubectl port-forward -n backup svc/rustfs 19000:9000 &
@@ -277,10 +278,81 @@ kubectl exec -n vault vault-0 -- vault status
 нуля) — тогда работают ключи/токены из снапшота, а не новые. После restore перезапустить клиентов
 (`kubectl rollout restart deployment -n application`), чтобы получить токены, валидные в восстановленном состоянии.
 
+## 6.1. Бэкап и восстановление `vault-kms`
+
+Что бэкапится: CronJob `vault/vault-kms-backup` раз в сутки (02:45 UTC) монтирует PVC `data-vault-kms-0` только на
+чтение (под садится на тот же узел, что и `vault-kms-0`), упаковывает file storage в `vault-kms-<UTC ts>.tar.gz`,
+кладёт рядом `.sha256` и загружает оба файла в бакет RustFS `vault-kms-backups` (версионирование, отдельный
+IAM-пользователь `vault-kms-backups` без права удаления, секрет `vault/vault-kms-backup-s3`). Разовый запуск —
+`make vault-kms-backup-now`, проверка — `make test-vault-kms-backup`, алерты `VaultKmsBackupJobFailed` /
+`VaultKmsBackupTooOld` / `VaultKmsBackupNeverSucceeded`.
+
+Архив содержит данные, зашифрованные барьером `vault-kms`. Расшифровать их можно только ключом распечатывания из
+Keychain (`vault-kms-0-unseal`, account `devops-practice`) от того же `vault operator init`. Для восстановления нужны
+**оба**: архив из `vault-kms-backups` и ключ из Keychain; ключ в бакет не попадает, архив без ключа бесполезен.
+Архив снимается с работающего `vault-kms`: file storage пишет каждую запись отдельным файлом, а меняются данные
+редко (ключ transit создаётся один раз). Если автоанзил-токен выпущен после бэкапа, `make vault-resume` выпустит новый.
+
+1. Скачать архив и проверить контрольную сумму:
+
+```bash
+kubectl port-forward -n backup svc/rustfs 19000:9000 &
+export AWS_ACCESS_KEY_ID=vault-kms-backups AWS_DEFAULT_REGION=us-east-1
+export AWS_SECRET_ACCESS_KEY="$(kubectl get secret vault-kms-backup-s3 -n vault -o jsonpath='{.data.ACCESS_SECRET_KEY}' | base64 -d)"
+aws --endpoint-url http://127.0.0.1:19000 s3 ls s3://vault-kms-backups/
+KMS_BACKUP=vault-kms-YYYYMMDDTHHMMSSZ.tar.gz
+mkdir -p ~/vault-backups
+aws --endpoint-url http://127.0.0.1:19000 s3 cp "s3://vault-kms-backups/$KMS_BACKUP" ~/vault-backups/
+aws --endpoint-url http://127.0.0.1:19000 s3 cp "s3://vault-kms-backups/$KMS_BACKUP.sha256" ~/vault-backups/
+kill %1
+(cd ~/vault-backups && shasum -a 256 -c "$KMS_BACKUP.sha256")
+```
+
+2. Остановить `vault-kms` (`vault-0` при перезапуске не распечатается, пока `vault-kms` не поднят):
+
+```bash
+kubectl scale statefulset vault-kms -n vault --replicas=0
+kubectl wait --for=delete pod/vault-kms-0 -n vault --timeout=120s
+```
+
+3. Залить архив в PVC `data-vault-kms-0` временным подом под uid 100 / gid 1000 (владелец данных Vault). Если PVC
+потерян, сначала `helmfile -l name=vault-kms apply` создаст новый пустой, затем снова шаг 2:
+
+```bash
+kubectl run vault-kms-restore -n vault --image=hashicorp/vault:2.0.4 --restart=Never --overrides='{
+  "spec": {
+    "securityContext": {"runAsNonRoot": true, "runAsUser": 100, "runAsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
+    "containers": [{
+      "name": "restore", "image": "hashicorp/vault:2.0.4", "command": ["sleep", "3600"],
+      "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}},
+      "volumeMounts": [{"name": "data", "mountPath": "/vault/data"}]
+    }],
+    "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": "data-vault-kms-0"}}]
+  }
+}'
+kubectl wait --for=condition=Ready pod/vault-kms-restore -n vault --timeout=120s
+kubectl exec -i -n vault vault-kms-restore -- \
+  sh -ec 'find /vault/data -mindepth 1 -delete; tar -xzf - -C /vault/data; ls -la /vault/data' \
+  < ~/vault-backups/"$KMS_BACKUP"
+kubectl delete pod vault-kms-restore -n vault
+```
+
+4. Запустить `vault-kms` и распечатать его ключом из Keychain; скрипт же проверит автоанзил-токен и дождётся
+распечатывания `vault-0`:
+
+```bash
+kubectl scale statefulset vault-kms -n vault --replicas=1
+kubectl wait --for=jsonpath='{.status.phase}'=Running pod/vault-kms-0 -n vault --timeout=180s
+make vault-resume
+make test-vault
+```
+
 ## 7. Эксплуатация TLS
 
 - cert-manager перевыпускает `vault-tls` за 30 дней до истечения, но Vault перечитывает сертификат только по SIGHUP:
   `kubectl exec -n vault vault-0 -- kill -HUP 1` (или `kubectl delete pod vault-0 -n vault`, распечатается сам).
+- То же для `vault-kms-tls`: `kubectl exec -n vault vault-kms-0 -- kill -HUP 1`. Удаление пода `vault-kms-0`
+  оставляет его sealed — после него `make vault-resume`.
 - CA действует 10 лет. При его перевыпуске (`kubectl delete secret vault-ca-keypair -n vault`) — `make vault-ca-sync`,
   перезапуск VSO, приложений и Vault.
 - Локальная работа: `scripts/with-vault-tunnels.sh` сам кладёт CA в `.vault/ca.crt` (в `.gitignore`) и выставляет

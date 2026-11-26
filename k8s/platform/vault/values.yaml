@@ -39,7 +39,8 @@ server:
         }
 
         seal "transit" {
-          address         = "http://vault-kms.vault.svc:8200"
+          address         = "https://vault-kms.vault.svc:8200"
+          tls_ca_cert     = "/vault/userconfig/vault-tls/ca.crt"
           key_name        = "autounseal"
           mount_path      = "transit/"
           disable_renewal = "false"

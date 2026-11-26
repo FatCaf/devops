@@ -70,3 +70,38 @@ spec:
   issuerRef:
     kind: Issuer
     name: vault-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: vault-kms-server
+  namespace: vault
+spec:
+  secretName: vault-kms-tls
+  commonName: vault-kms.vault.svc
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - server auth
+    - digital signature
+  dnsNames:
+    - vault-kms
+    - vault-kms.vault
+    - vault-kms.vault.svc
+    - vault-kms.vault.svc.cluster.local
+    - vault-kms-internal
+    - vault-kms-internal.vault.svc
+    - vault-kms-internal.vault.svc.cluster.local
+    - "*.vault-kms-internal"
+    - "*.vault-kms-internal.vault.svc"
+    - "*.vault-kms-internal.vault.svc.cluster.local"
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  issuerRef:
+    kind: Issuer
+    name: vault-ca
