@@ -51,7 +51,7 @@ make up
 | `cluster-up`, `base-apply`, `secrets` | Minikube with Calico, namespaces and StorageClass, generated RustFS root and Grafana admin secrets |
 | `platform-core-apply` | Helm releases labelled `phase: core`: Traefik, cert-manager, CNPG, barman plugin, kube-prometheus-stack, ArgoCD, ARC controller, vault-kms |
 | `storage-apply` | RustFS, buckets, IAM policies, scoped users and their consumer secrets |
-| `vault-apply` | Vault NetworkPolicies, cert-manager TLS, snapshot CronJob, alerts, CA copied to consumer namespaces |
+| `vault-apply` | Vault NetworkPolicies, cert-manager TLS for vault and vault-kms, snapshot and vault-kms backup CronJobs, alerts, CA copied to consumer namespaces |
 | `platform-vault-apply` | Primary Vault release (`phase: vault`) |
 | `vault-ensure` | `vault-bootstrap` unless vault-0 is already initialised: inits vault-kms, transit auto-unseal, inits vault-0; keys and root tokens go to the login Keychain, account `devops-practice`: `vault-kms-0-unseal`, `vault-kms-0-root`, `vault-0-recovery`, `vault-0-root`. Legacy `*.vault-init.json` files of a previous cluster are moved to `~/vault-backups/<UTC timestamp>/` first |
 | `db-apply`, `db-roles-wait`, `db-grants` | CNPG cluster, wait for managed roles, membership options for `vault` and default privileges for `tasks_rw` |
@@ -62,6 +62,7 @@ make up
 | `arc-apply`, `arc-runners-apply` | GitHub App secret via VSO, then the `arc-devops` runner scale set |
 | `argocd-apply`, `argocd-wait` | Repository and GHCR secrets via VSO, Application `tasks-api`, wait for Synced and Healthy (migrations ran) |
 | `vault-snapshot-now` | First Raft snapshot uploaded to RustFS |
+| `vault-kms-backup-now` | First vault-kms file backend archive (`.tar.gz` + `.sha256`) uploaded to RustFS bucket `vault-kms-backups`; restoring it also needs the `vault-kms-0-unseal` Keychain item |
 
 `platform-apply` still applies every Helm release at once for day-2 changes.
 
@@ -103,7 +104,7 @@ make vault-admin-login   # user admin_username from infra/vault-bootstrap/terraf
 
 ```bash
 make test          # Every non-destructive check: cluster, Helm, Traefik, certificates, Vault (seal, Raft/TLS, config,
-                   # dynamic DB credentials), VSO, snapshots, monitoring, alerts, RustFS, Postgres, grants, backups,
+                   # dynamic DB credentials), VSO, snapshots, vault-kms backups, monitoring, alerts, RustFS, Postgres, grants, backups,
                    # Redis, RabbitMQ, ARC, ArgoCD, tasks-api and worker
 make test-queue    # Drill: stop the worker, queue 20 tasks, resume and drain (requires make tunnel)
 make test-app      # Automated smoke test of tasks-api endpoints via Traefik (requires make tunnel)

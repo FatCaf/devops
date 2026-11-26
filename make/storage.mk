@@ -1,6 +1,6 @@
 .PHONY: storage-apply storage-iam-keys storage-iam-sync storage-ui storage-password
 
-RUSTFS_IAM_USERS := pg-backups vault-snapshots terraform-state-rw terraform-state-ro
+RUSTFS_IAM_USERS := pg-backups vault-snapshots vault-kms-backups terraform-state-rw terraform-state-ro
 
 storage-apply: ## Deploy RustFS, buckets, IAM policies and scoped users, then sync consumer secrets
 	@$(MAKE) --no-print-directory storage-iam-keys
@@ -22,6 +22,8 @@ storage-iam-keys: ## Ensure backup/rustfs-iam-users holds a secret key for every
 				fi ;; \
 			vault-snapshots) \
 				key=$$(kubectl get secret vault-snapshot-s3 -n vault -o jsonpath='{.data.ACCESS_SECRET_KEY}' 2>/dev/null | base64 -d) ;; \
+			vault-kms-backups) \
+				key=$$(kubectl get secret vault-kms-backup-s3 -n vault -o jsonpath='{.data.ACCESS_SECRET_KEY}' 2>/dev/null | base64 -d) ;; \
 		esac; \
 		[ -n "$$key" ] || key=$$(openssl rand -base64 30); \
 		kubectl patch secret rustfs-iam-users -n backup --type merge -p "{\"stringData\":{\"$$user\":\"$$key\"}}" >/dev/null && \
@@ -39,6 +41,11 @@ storage-iam-sync: ## Copy scoped RustFS keys into consumer secrets (CI state key
 		--from-literal=ACCESS_KEY_ID=vault-snapshots --from-literal=ACCESS_SECRET_KEY="$$KEY" \
 		--dry-run=client -o yaml | kubectl apply -f - >/dev/null && \
 	echo "vault/vault-snapshot-s3 uses RustFS user vault-snapshots"
+	@KEY=$$(kubectl get secret rustfs-iam-users -n backup -o jsonpath='{.data.vault-kms-backups}' | base64 -d) && \
+	kubectl create secret generic vault-kms-backup-s3 -n vault \
+		--from-literal=ACCESS_KEY_ID=vault-kms-backups --from-literal=ACCESS_SECRET_KEY="$$KEY" \
+		--dry-run=client -o yaml | kubectl apply -f - >/dev/null && \
+	echo "vault/vault-kms-backup-s3 uses RustFS user vault-kms-backups"
 	@echo "Terraform state keys for CI are copied into Vault by make vault-kv-seed"
 
 storage-ui: ## Port-forward RustFS console to http://127.0.0.1:9001 (keep it open)

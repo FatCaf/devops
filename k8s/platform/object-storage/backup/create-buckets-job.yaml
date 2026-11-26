@@ -13,7 +13,7 @@ spec:
           command: ["/bin/sh", "-c"]
           args:
             - >-
-              for bucket in pg-backups terraform-state vault-snapshots; do
+              for bucket in pg-backups terraform-state vault-snapshots vault-kms-backups; do
               aws --endpoint-url "$S3_ENDPOINT" s3api head-bucket --bucket "$bucket"
               || aws --endpoint-url "$S3_ENDPOINT" s3 mb "s3://$bucket" || exit 1;
               aws --endpoint-url "$S3_ENDPOINT" s3api put-bucket-versioning --bucket "$bucket"

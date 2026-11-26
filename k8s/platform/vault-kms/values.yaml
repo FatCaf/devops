@@ -1,3 +1,6 @@
+global:
+  tlsDisable: false
+
 injector:
   enabled: false
 
@@ -12,12 +15,21 @@ server:
       listener "tcp" {
         address         = "[::]:8200"
         cluster_address = "[::]:8201"
-        tls_disable     = 1
+        tls_disable     = 0
+        tls_cert_file   = "/vault/userconfig/vault-kms-tls/tls.crt"
+        tls_key_file    = "/vault/userconfig/vault-kms-tls/tls.key"
+        tls_min_version = "tls12"
       }
 
       storage "file" {
         path = "/vault/data"
       }
+  extraEnvironmentVars:
+    VAULT_CACERT: /vault/userconfig/vault-kms-tls/ca.crt
+  extraVolumes:
+    - type: secret
+      name: vault-kms-tls
+      defaultMode: 288
   dataStorage:
     enabled: true
     size: 1Gi

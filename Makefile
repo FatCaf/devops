@@ -9,7 +9,7 @@ include make/*.mk
 UP_STEPS := bootstrap-env-check cluster-up base-apply secrets platform-core-apply storage-apply \
 	vault-apply platform-vault-apply vault-ensure db-apply db-roles-wait db-grants vault-terraform vault-kv-seed \
 	platform-vso-apply redis-vso-apply redis-apply rabbitmq-vso-apply rabbitmq-apply \
-	arc-apply arc-runners-apply argocd-apply argocd-wait vault-snapshot-now
+	arc-apply arc-runners-apply argocd-apply argocd-wait vault-snapshot-now vault-kms-backup-now
 
 help: ## Show all commands
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'

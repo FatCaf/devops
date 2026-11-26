@@ -7,4 +7,5 @@ resources:
   - networkpolicy.yaml
   - tls.yaml
   - snapshot-cronjob.yaml
+  - kms-backup-cronjob.yaml
   - prometheusrule.yaml

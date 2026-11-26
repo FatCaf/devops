@@ -17,6 +17,7 @@ configMapGenerator:
       - iam/pg-backups-rw.json
       - iam/terraform-state-ro.json
       - iam/terraform-state-rw.json
+      - iam/vault-kms-backups-rw.json
       - iam/vault-snapshots-rw.json
     options:
       disableNameSuffixHash: true
