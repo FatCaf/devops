@@ -1,4 +1,4 @@
-.PHONY: vault-apply vault-ca-sync vault-status vault-kms-unseal vault-ui vault-bootstrap vault-ensure vault-terraform vault-tf-apply-bootstrap vault-tf-apply-infra vault-kv-seed vault-admin-login vault-snapshot-now vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
+.PHONY: vault-apply vault-ca-sync vault-status vault-kms-unseal vault-resume vault-ui vault-bootstrap vault-ensure vault-terraform vault-tf-apply-bootstrap vault-tf-apply-infra vault-kv-seed vault-admin-login vault-snapshot-now vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
 
 VAULT_TF_DIR ?= infra/vault-bootstrap
 VAULT_USER ?= $(USER)
@@ -29,6 +29,9 @@ vault-status: ## Show status of both Vaults
 
 vault-kms-unseal: ## Unseal vault-kms (prompts for the key)
 	kubectl exec -it -n vault vault-kms-0 -- vault operator unseal
+
+vault-resume: ## After minikube start: unseal vault-kms from kms.vault-init.json, reissue an expired autounseal token, wait for vault-0 to unseal
+	./scripts/vault-resume.sh
 
 vault-ui: ## Port-forward primary Vault to https://127.0.0.1:8200 (keep it open, trust the CA in .vault/ca.crt)
 	kubectl port-forward -n vault svc/vault 8200:8200
