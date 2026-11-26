@@ -59,12 +59,21 @@ is_initialized "$KMS_POD" && fail "$KMS_POD is already initialized, this script 
 archive_previous_init_files
 
 log "Initializing $KMS_POD"
-kubectl exec -n "$NS" "$KMS_POD" -- vault operator init -key-shares=1 -key-threshold=1 -format=json > "$KMS_INIT_FILE"
-KMS_UNSEAL_KEY="$(jq -r '.unseal_keys_b64[0]' "$KMS_INIT_FILE")"
-KMS_ROOT_TOKEN="$(jq -r '.root_token' "$KMS_INIT_FILE")"
+KMS_INIT_JSON="$(kubectl exec -n "$NS" "$KMS_POD" -- vault operator init -key-shares=1 -key-threshold=1 -format=json)"
+KMS_UNSEAL_KEY="$(printf '%s' "$KMS_INIT_JSON" | jq -er '.unseal_keys_b64[0]')"
+KMS_ROOT_TOKEN="$(printf '%s' "$KMS_INIT_JSON" | jq -er '.root_token')"
+
+log "Storing vault-kms unseal key and root token in Keychain"
+if ! ( printf '%s' "$KMS_UNSEAL_KEY" | keychain_write "$KMS_UNSEAL_KEYCHAIN_ITEM" \
+    && printf '%s' "$KMS_ROOT_TOKEN" | keychain_write "$KMS_ROOT_KEYCHAIN_ITEM" ); then
+  printf '%s\n' "$KMS_INIT_JSON" > "$KMS_INIT_FILE"
+  fail "could not store vault-kms secrets in Keychain, saved them to $KMS_INIT_FILE instead"
+fi
 
 log "Unsealing $KMS_POD"
-kubectl exec -n "$NS" "$KMS_POD" -- vault operator unseal "$KMS_UNSEAL_KEY" >/dev/null
+# shellcheck disable=SC2016
+printf '%s\n' "$KMS_UNSEAL_KEY" | kubectl exec -i -n "$NS" "$KMS_POD" -- \
+  sh -c 'read -r key; vault operator unseal "$key"' >/dev/null
 is_unsealed "$KMS_POD" || fail "$KMS_POD is still sealed"
 
 log "Configuring transit engine, autounseal key and policy"
@@ -110,11 +119,13 @@ kubectl exec -n "$NS" "$PRIMARY_POD" -- vault status | grep -E 'Seal Type|Initia
 
 cat <<EOF
 
-Done. Secrets written (chmod 600, gitignored by *.vault-init.json):
-  $KMS_INIT_FILE      vault-kms unseal key + root token
-  $PRIMARY_INIT_FILE  primary recovery key + root token
+Done. Secrets written:
+  Keychain (login), account $KEYCHAIN_ACCOUNT:
+    $KMS_UNSEAL_KEYCHAIN_ITEM   vault-kms unseal key
+    $KMS_ROOT_KEYCHAIN_ITEM     vault-kms root token
+  $PRIMARY_INIT_FILE  primary recovery key + root token (chmod 600, gitignored)
 
 make vault-terraform and make vault-kv-seed read the root token from the primary file,
-so keep it here and copy both files to Keychain. A later bootstrap on a fresh cluster
-moves them to $BACKUP_ROOT/<UTC timestamp>/.
+so keep it here. A later bootstrap on a fresh cluster moves it to
+$BACKUP_ROOT/<UTC timestamp>/ and overwrites the vault-kms Keychain items.
 EOF

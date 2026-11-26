@@ -30,7 +30,7 @@ vault-status: ## Show status of both Vaults
 vault-kms-unseal: ## Unseal vault-kms (prompts for the key)
 	kubectl exec -it -n vault vault-kms-0 -- vault operator unseal
 
-vault-resume: ## After minikube start: unseal vault-kms from kms.vault-init.json, reissue an expired autounseal token, wait for vault-0 to unseal
+vault-resume: ## After minikube start: unseal vault-kms with the key from Keychain, reissue an expired autounseal token, wait for vault-0 to unseal
 	./scripts/vault-resume.sh
 
 vault-ui: ## Port-forward primary Vault to https://127.0.0.1:8200 (keep it open, trust the CA in .vault/ca.crt)

@@ -5,6 +5,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PRIMARY_INIT_FILE="$ROOT_DIR/primary.vault-init.json"
 KMS_INIT_FILE="$ROOT_DIR/kms.vault-init.json"
 LOCAL_VAULT_DIR="$ROOT_DIR/.vault"
+KEYCHAIN_ACCOUNT=devops-practice
+KMS_UNSEAL_KEYCHAIN_ITEM=vault-kms-0-unseal
+KMS_ROOT_KEYCHAIN_ITEM=vault-kms-0-root
 BOOTSTRAP_ENV_FILE="${BOOTSTRAP_ENV:-$ROOT_DIR/bootstrap.env}"
 BOOTSTRAP_ENV_KEYS=(
   GITHUB_APP_ID
@@ -19,6 +22,23 @@ BOOTSTRAP_ENV_KEYS=(
 
 log() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+
+keychain_read() {
+  command -v security >/dev/null || fail "the macOS security CLI is required to read $1 from Keychain"
+  security find-generic-password -s "$1" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null \
+    || fail "Keychain item $1 (account $KEYCHAIN_ACCOUNT) is not in the login keychain"
+}
+
+keychain_write() {
+  local item="$1" value
+  value="$(cat)"
+  [[ -n "$value" && "$value" != *'"'* && "$value" != *\\* ]] || fail "refusing to store an empty or unquotable value in Keychain item $item"
+  printf 'add-generic-password -U -s "%s" -a "%s" -w "%s"\n' "$item" "$KEYCHAIN_ACCOUNT" "$value" | security -i >/dev/null
+  [[ "$(security find-generic-password -s "$item" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null)" == "$value" ]] || fail "Keychain item $item was not stored"
+}
+
+kms_unseal_key() { keychain_read "$KMS_UNSEAL_KEYCHAIN_ITEM"; }
+kms_root_token() { keychain_read "$KMS_ROOT_KEYCHAIN_ITEM"; }
 
 is_bootstrap_env_key() {
   local candidate="$1" key

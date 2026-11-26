@@ -36,11 +36,6 @@ wait_for_unsealed() {
   done
 }
 
-kms_init_field() {
-  [[ -s "$KMS_INIT_FILE" ]] || fail "$KMS_INIT_FILE is missing"
-  jq -er "$1" "$KMS_INIT_FILE" 2>/dev/null || fail "$KMS_INIT_FILE has no $1"
-}
-
 unseal_kms() {
   wait_for_vault_api "$KMS_POD"
   if is_unsealed "$KMS_POD"; then
@@ -49,7 +44,7 @@ unseal_kms() {
   fi
   log "Unsealing $KMS_POD"
   # shellcheck disable=SC2016
-  kms_init_field '.unseal_keys_b64[0]' | kubectl exec -i -n "$NS" "$KMS_POD" -- \
+  kms_unseal_key | kubectl exec -i -n "$NS" "$KMS_POD" -- \
     sh -c 'read -r key; vault operator unseal "$key"' >/dev/null
   is_unsealed "$KMS_POD" || fail "$KMS_POD is still sealed"
 }
@@ -63,14 +58,14 @@ autounseal_token_valid() {
   token="$(current_autounseal_token)"
   [[ -n "$token" ]] || return 1
   # shellcheck disable=SC2016
-  { kms_init_field '.root_token'; printf '%s\n' "$token"; } \
+  { kms_root_token; printf '%s\n' "$token"; } \
     | kubectl exec -i -n "$NS" "$KMS_POD" -- \
       sh -c 'read -r VAULT_TOKEN; export VAULT_TOKEN; read -r token; vault token lookup -format=json "$token"' 2>/dev/null \
     | jq -e '.data.policies | index("autounseal")' >/dev/null
 }
 
 issue_autounseal_token() {
-  kms_init_field '.root_token' | kubectl exec -i -n "$NS" "$KMS_POD" -- \
+  kms_root_token | kubectl exec -i -n "$NS" "$KMS_POD" -- \
     sh -c "read -r VAULT_TOKEN; export VAULT_TOKEN; vault token create -orphan -policy=autounseal -period=$TOKEN_PERIOD -field=token"
 }
 

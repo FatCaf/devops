@@ -36,7 +36,7 @@ kubectl get pods -n cert-manager  # cert-manager работает
 export VAULT_TOKEN=...            # токен администратора (make vault-admin-login или root из primary.vault-init.json)
 ```
 
-Нужны: `kubectl`, `helmfile`, `aws` CLI локально, доступ к ключу распечатывания `vault-kms` (`kms.vault-init.json`).
+Нужны: `kubectl`, `helmfile`, `aws` CLI локально, доступ к ключу распечатывания `vault-kms` (Keychain, запись `vault-kms-0-unseal`).
 
 ## 1. Подготовка (без простоя)
 
@@ -255,7 +255,7 @@ revert-коммитом.
 
 Снапшот зашифрован барьером и восстанавливается только тем же seal'ом: нужен работающий `vault-kms` с ключом
 transit `autounseal`. Без `vault-kms` снапшоты бесполезны — его данные (`data-vault-kms-0`) и
-`kms.vault-init.json` нужно бэкапить отдельно.
+ключ распечатывания из Keychain (`vault-kms-0-unseal`) нужно бэкапить отдельно.
 
 ```bash
 kubectl port-forward -n backup svc/rustfs 19000:9000 &
