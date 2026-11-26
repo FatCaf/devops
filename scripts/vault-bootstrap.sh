@@ -6,12 +6,10 @@ NS=vault
 KMS_POD=vault-kms-0
 PRIMARY_POD=vault-0
 TIMEOUT_SECONDS=300
-ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-KMS_INIT_FILE="$ROOT_DIR/kms.vault-init.json"
-PRIMARY_INIT_FILE="$ROOT_DIR/primary.vault-init.json"
+BACKUP_ROOT="$HOME/vault-backups"
 
-log() { printf '\n==> %s\n' "$*"; }
-fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+# shellcheck source=scripts/common.sh
+source "$(dirname "$0")/common.sh"
 
 wait_for_pod_running() {
   local pod="$1" waited=0 phase
@@ -41,12 +39,24 @@ is_unsealed() {
   vault_status_json "$1" | jq -e '.sealed == false' >/dev/null
 }
 
-[[ -e "$KMS_INIT_FILE" || -e "$PRIMARY_INIT_FILE" ]] && fail "Init files already exist in $ROOT_DIR, move them away before a new bootstrap"
+archive_previous_init_files() {
+  local files=() file destination
+  for file in "$KMS_INIT_FILE" "$PRIMARY_INIT_FILE"; do
+    [[ -e "$file" ]] && files+=("$file")
+  done
+  (( ${#files[@]} > 0 )) || return 0
+  destination="$BACKUP_ROOT/$(date -u +%Y%m%dT%H%M%SZ)"
+  mkdir -p "$destination"
+  chmod 700 "$BACKUP_ROOT" "$destination"
+  mv "${files[@]}" "$destination/"
+  log "Archived init files of the previous cluster to $destination"
+}
 
 log "Waiting for $KMS_POD"
 wait_for_pod_running "$KMS_POD"
 wait_for_vault_api "$KMS_POD"
 is_initialized "$KMS_POD" && fail "$KMS_POD is already initialized, this script only bootstraps a fresh cluster"
+archive_previous_init_files
 
 log "Initializing $KMS_POD"
 kubectl exec -n "$NS" "$KMS_POD" -- vault operator init -key-shares=1 -key-threshold=1 -format=json > "$KMS_INIT_FILE"
@@ -104,5 +114,7 @@ Done. Secrets written (chmod 600, gitignored by *.vault-init.json):
   $KMS_INIT_FILE      vault-kms unseal key + root token
   $PRIMARY_INIT_FILE  primary recovery key + root token
 
-Move them to Keychain, then delete both files.
+make vault-terraform and make vault-kv-seed read the root token from the primary file,
+so keep it here and copy both files to Keychain. A later bootstrap on a fresh cluster
+moves them to $BACKUP_ROOT/<UTC timestamp>/.
 EOF

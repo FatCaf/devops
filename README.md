@@ -15,92 +15,74 @@ Production-parity local infrastructure platform running on **Minikube** (macOS, 
 ## Requirements
 
 * **Docker Desktop**: Minimum 10 GB allocated RAM, 4 CPUs.
-* **CLI Utilities**: `minikube`, `kubectl`, `helm`, `helmfile`, `jq`, `terraform`, `uv`.
+* **CLI Utilities**: `minikube`, `kubectl`, `helm`, `helmfile`, `jq`, `terraform`, `openssl`, `python3`, `nc`, `uv`.
 
 ---
 
-## Fresh Cluster Setup (Step-by-Step)
+## Fresh Cluster Setup
 
-### Step 1. Start Cluster and Base Platform
+The whole stack is rebuilt from an empty minikube by one command. The only manual input is `bootstrap.env`.
+
+### Step 1. Provide external secrets
 ```bash
-# 1. Start Minikube with Calico CNI
-make cluster-up
+cp bootstrap.env.example bootstrap.env
+chmod 600 bootstrap.env
+```
 
-# 2. Deploy namespaces, object storage, database operator, and platform Helm releases
+Fill in every key (the file is gitignored; `make up` refuses to start and names the missing keys):
+
+| Key | Vault KV destination |
+|---|---|
+| `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY_FILE` (path to the PEM) | `secret/arc/github-app` (`github_app_id`, `github_app_installation_id`, `github_app_private_key`) |
+| `ARGOCD_REPO_URL`, `ARGOCD_REPO_USERNAME`, `ARGOCD_REPO_PASSWORD` (GitHub PAT) | `secret/argocd/repo-devops` (`type=git`, `url`, `username`, `password`) |
+| `GHCR_USERNAME`, `GHCR_TOKEN` | `secret/ghcr/pull` (`username`, `token`) |
+
+### Step 2. Build everything
+```bash
+make cluster-down   # only when replacing an existing cluster
 make up
 ```
 
-### Step 2. Start Network Tunnel (in a separate terminal)
-On macOS with Docker driver, `minikube tunnel` is required to route `LoadBalancer` traffic (Traefik on port 80/443):
+`make up` runs these steps in order, each of them is also a standalone target:
+
+| Step | What it does |
+|---|---|
+| `bootstrap-env-check` | Validates `bootstrap.env`, the GitHub App PEM and the required CLI tools before anything is created |
+| `cluster-up`, `base-apply`, `secrets` | Minikube with Calico, namespaces and StorageClass, generated RustFS root and Grafana admin secrets |
+| `platform-core-apply` | Helm releases labelled `phase: core`: Traefik, cert-manager, CNPG, barman plugin, kube-prometheus-stack, ArgoCD, ARC controller, vault-kms |
+| `storage-apply` | RustFS, buckets, IAM policies, scoped users and their consumer secrets |
+| `vault-apply` | Vault NetworkPolicies, cert-manager TLS, snapshot CronJob, alerts, CA copied to consumer namespaces |
+| `platform-vault-apply` | Primary Vault release (`phase: vault`) |
+| `vault-ensure` | `vault-bootstrap` unless vault-0 is already initialised: inits vault-kms, transit auto-unseal, inits vault-0; keys go to `kms.vault-init.json` and `primary.vault-init.json`. Init files of a previous cluster are moved to `~/vault-backups/<UTC timestamp>/` first |
+| `db-apply`, `db-roles-wait`, `db-grants` | CNPG cluster, wait for managed roles, membership options for `vault` and default privileges for `tasks_rw` |
+| `vault-terraform` | Applies `infra/vault-bootstrap` then `infra/vault` with the root token and the scoped `terraform-state-rw` RustFS key. Generates the Vault admin password into `.vault/admin-password`, enrols the admin in TOTP (QR code in `.vault/admin-totp.png`), and on the first run sets a random password for the postgres `vault` role as a SCRAM verifier; Vault rotates it right after creating the connection |
+| `vault-kv-seed` | Generates `secret/redis`, `secret/rabbitmq` and `secret/rabbitmq-app` once, writes the `bootstrap.env` secrets, copies the scoped RustFS keys to `secret/ci/terraform-state` and `secret/ci/terraform-state-ro` for CI |
+| `platform-vso-apply` | Vault Secrets Operator (`phase: vso`) |
+| `redis-vso-apply`, `redis-apply`, `rabbitmq-vso-apply`, `rabbitmq-apply` | Secrets synced by VSO, then the Redis and RabbitMQ releases |
+| `arc-apply`, `arc-runners-apply` | GitHub App secret via VSO, then the `arc-devops` runner scale set |
+| `argocd-apply`, `argocd-wait` | Repository and GHCR secrets via VSO, Application `tasks-api`, wait for Synced and Healthy (migrations ran) |
+| `vault-snapshot-now` | First Raft snapshot uploaded to RustFS |
+
+`platform-apply` still applies every Helm release at once for day-2 changes.
+
+All generated secrets and local files are never printed: Vault and Postgres receive them over stdin, `.vault/` and the init files are `0600`. Keep `primary.vault-init.json` in the repository root (it is gitignored) and copy both init files to Keychain; `vault-terraform`, `vault-kv-seed` and `test-vault-config` read the root token from it.
+
+### Step 3. Start the network tunnel (separate terminal)
+On macOS with the Docker driver, `minikube tunnel` routes `LoadBalancer` traffic (Traefik on ports 80/443):
 ```bash
 make tunnel
 ```
 
-### Step 3. Vault Bootstrap and PostgreSQL Grants
+### Step 4. Verify
 ```bash
-# 1. Initialize and unseal Vault (writes primary.vault-init.json and kms.vault-init.json)
-make vault-bootstrap
-
-# 2. Apply idempotent database roles and object grants
-make db-grants
-
-# 3. Interactively set initial password for the vault role (hashed via SCRAM on the client):
-openssl rand -base64 32 | tr -d '\n' | pbcopy
-make db-psql
-# Inside psql session:
-\password vault     # paste password from clipboard twice
-\q
+make test
 ```
 
-### Step 4. Apply Vault Terraform Modules
+### Vault admin login
+Scan `.vault/admin-totp.png` with an authenticator app once per cluster, then:
 ```bash
-# Export environment variables:
-export AWS_ACCESS_KEY_ID=$(kubectl get secret rustfs-root -n backup -o jsonpath='{.data.RUSTFS_ACCESS_KEY}' | base64 -d)
-export AWS_SECRET_ACCESS_KEY=$(kubectl get secret rustfs-root -n backup -o jsonpath='{.data.RUSTFS_SECRET_KEY}' | base64 -d)
-export VAULT_TOKEN=$(jq -r .root_token primary.vault-init.json)
-export TF_VAR_admin_password="SuperSecretAdminPassword123!"
-export TF_VAR_pg_vault_password="$(pbpaste)"
-
-# 1) Apply bootstrap module (audit logging, GitHub Actions OIDC auth, admin policies):
-VAULT_TF_DIR=infra/vault-bootstrap make vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
-
-# 2) Apply infrastructure roles (Kubernetes auth, VSO, Database dynamic engine, KV-v2):
-VAULT_TF_DIR=infra/vault make vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
-
-# 3) Clear sensitive password from clipboard:
-pbcopy </dev/null
-```
-
-### Step 5. Store Secrets in Vault KV
-```bash
-# 1) GitHub App secret for ARC runners:
-kubectl exec -i -n vault vault-0 -- env VAULT_TOKEN="$VAULT_TOKEN" \
-  vault kv put secret/arc/github-app \
-  github_app_id="5751777" \
-  github_app_installation_id="181754790" \
-  github_app_private_key=- < ~/Downloads/devops-practice-arc-runner.2026-11-13.private-key.pem
-
-# 2) Repository credentials for ArgoCD GitOps:
-kubectl exec -i -n vault vault-0 -- env VAULT_TOKEN="$VAULT_TOKEN" \
-  vault kv put secret/argocd/repo-devops \
-  type="git" url="https://github.com/FatCaf/devops.git" username="FatCaf" password="<GITHUB_PAT>"
-
-# 3) GHCR image pull secret:
-kubectl exec -i -n vault vault-0 -- env VAULT_TOKEN="$VAULT_TOKEN" \
-  vault kv put secret/ghcr/pull username="fatcaf" token="<GHCR_TOKEN>"
-
-# 4) S3 credentials for CI Terraform state:
-kubectl exec -i -n vault vault-0 -- env VAULT_TOKEN="$VAULT_TOKEN" \
-  vault kv put secret/ci/terraform-state access_key_id="$AWS_ACCESS_KEY_ID" secret_access_key="$AWS_SECRET_ACCESS_KEY"
-```
-
-### Step 6. Launch ARC Runners and Deploy Application via ArgoCD
-```bash
-# 1) Start ARC runners:
-make arc-apply
-
-# 2) Apply ArgoCD application and VSO secrets:
-make argocd-apply
+make vault-admin-login   # user admin_username from infra/vault-bootstrap/terraform.tfvars (VAULT_USER, defaults to $USER),
+                         # password from .vault/admin-password, then the TOTP code
 ```
 
 ---
@@ -112,7 +94,7 @@ make argocd-apply
 | **ArgoCD UI** | `make argocd-ui` | `http://localhost:8080` | `admin` / Password: `make argocd-password` |
 | **Grafana** | `make monitoring-ui-grafana` | `http://localhost:3000` | `admin` / Password: `make grafana-password` |
 | **Prometheus** | `make monitoring-ui-prometheus` | `http://localhost:9090` | None |
-| **Vault UI** | `make vault-ui` | `https://localhost:8200` (self-signed CA: `make vault-ca-sync`, CA in `vault-ca` secret) | Token: root token from `primary.vault-init.json` |
+| **Vault UI** | `make vault-ui` | `https://localhost:8200` (self-signed CA: `make vault-ca-sync`, CA in `vault-ca` secret) | Userpass + TOTP (`make vault-admin-login`); break-glass: root token from `primary.vault-init.json` |
 | **RustFS S3** | `make storage-ui` | `http://localhost:9001` | Keys from `kubectl get secret rustfs-root -n backup` |
 
 ---
@@ -120,7 +102,10 @@ make argocd-apply
 ## Testing and Verification Drills
 
 ```bash
-make test          # Comprehensive health check across cluster, database, and Vault
+make test          # Every non-destructive check: cluster, Helm, Traefik, certificates, Vault (seal, Raft/TLS, config,
+                   # dynamic DB credentials), VSO, snapshots, monitoring, alerts, RustFS, Postgres, grants, backups,
+                   # Redis, RabbitMQ, ARC, ArgoCD, tasks-api and worker
+make test-queue    # Drill: stop the worker, queue 20 tasks, resume and drain (requires make tunnel)
 make test-app      # Automated smoke test of tasks-api endpoints via Traefik (requires make tunnel)
 make test-failover # Automatic failover test of primary Postgres instance under load
 make test-pitr     # Full point-in-time recovery (PITR) drill (~1 min)

@@ -1,4 +1,4 @@
-.PHONY: db-apply db-grants db-grants-check db-migrate db-migration-new db-status db-psql db-backup db-backups db-wal db-wal-switch db-now db-restore-drill db-restore-status db-restore-psql db-restore-clean
+.PHONY: db-apply db-roles-wait db-grants db-grants-check db-migrate db-migration-new db-status db-psql db-backup db-backups db-wal db-wal-switch db-now db-restore-drill db-restore-status db-restore-psql db-restore-clean
 
 BARMAN_PLUGIN := barman-cloud.cloudnative-pg.io
 CLEAN_TARGET_TIME = $(shell printf '%s' '$(TARGET_TIME)' | tr -d '\r\n ')
@@ -6,6 +6,15 @@ CLEAN_TARGET_TIME = $(shell printf '%s' '$(TARGET_TIME)' | tr -d '\r\n ')
 db-apply: ## Starts database
 	kubectl apply --server-side -k k8s/platform/postgres
 	kubectl wait --for=condition=Ready cluster/pg -n database --timeout=600s
+
+db-roles-wait: ## Wait until CNPG has created roles tasks_app, tasks_rw and vault
+	@for attempt in $$(seq 1 60); do \
+		count=$$(kubectl exec -n database "$$(kubectl get pod -n database -l cnpg.io/cluster=pg,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
+			psql -XAtc "SELECT count(*) FROM pg_roles WHERE rolname IN ('tasks_app', 'tasks_rw', 'vault')" 2>/dev/null); \
+		[ "$$count" = 3 ] && { echo "roles tasks_app, tasks_rw and vault exist"; exit 0; }; \
+		sleep 5; \
+	done; \
+	echo "FAIL: roles tasks_app, tasks_rw and vault were not created in 300s (DatabaseRole status?)" >&2; exit 1
 
 db-grants: ## Apply idempotent membership options for vault and default privileges for tasks_rw
 	@kubectl exec -i -n database \

@@ -28,7 +28,7 @@ storage-iam-keys: ## Ensure backup/rustfs-iam-users holds a secret key for every
 		echo "rustfs-iam-users: key for $$user stored"; \
 	done
 
-storage-iam-sync: ## Copy scoped RustFS keys into consumer secrets and print the Vault commands for Terraform state keys
+storage-iam-sync: ## Copy scoped RustFS keys into consumer secrets (CI state keys go to Vault via vault-kv-seed)
 	@KEY=$$(kubectl get secret rustfs-iam-users -n backup -o jsonpath='{.data.pg-backups}' | base64 -d) && \
 	kubectl create secret generic pg-backup-s3 -n database \
 		--from-literal=ACCESS_KEY_ID=pg-backups --from-literal=ACCESS_SECRET_KEY="$$KEY" \
@@ -39,9 +39,7 @@ storage-iam-sync: ## Copy scoped RustFS keys into consumer secrets and print the
 		--from-literal=ACCESS_KEY_ID=vault-snapshots --from-literal=ACCESS_SECRET_KEY="$$KEY" \
 		--dry-run=client -o yaml | kubectl apply -f - >/dev/null && \
 	echo "vault/vault-snapshot-s3 uses RustFS user vault-snapshots"
-	@echo "Terraform state keys live in Vault; as Vault admin run:"
-	@echo "  vault kv put secret/ci/terraform-state access_key_id=terraform-state-rw secret_access_key=\"\$$(kubectl get secret rustfs-iam-users -n backup -o jsonpath='{.data.terraform-state-rw}' | base64 -d)\""
-	@echo "  vault kv put secret/ci/terraform-state-ro access_key_id=terraform-state-ro secret_access_key=\"\$$(kubectl get secret rustfs-iam-users -n backup -o jsonpath='{.data.terraform-state-ro}' | base64 -d)\""
+	@echo "Terraform state keys for CI are copied into Vault by make vault-kv-seed"
 
 storage-ui: ## Port-forward RustFS console to http://127.0.0.1:9001 (keep it open)
 	kubectl port-forward -n backup svc/rustfs 9001:9001

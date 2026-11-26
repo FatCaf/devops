@@ -4,6 +4,7 @@
 
 .env
 .env.*
+bootstrap.env
 *.vault-init.json
 .vault/
 *unseal*.json
