@@ -14,7 +14,7 @@
 | **Makefile разбит на куски по доменам** | Корневой `Makefile` делает `include` для `_cluster.mk`, `_flux.mk` | Корневой файл короткий; правила кластера, Flux, линтеров лежат отдельно. |
 | **Разделение «что деплоим» и «куда/как»** | `apps/` — исходники чарта; `k8s/<cluster>/` — окружения, Flux, настройки кластера | Приложение не знает про окружения, окружения не содержат шаблонов. Это основа любого GitOps-репо. |
 | **Kustomize как сборщик манифестов** | `kustomization.yaml` в каждой папке окружения | `kubectl apply -k <dir>` применяет ровно перечисленное; `kubectl kustomize <dir>` позволяет проверить сборку в CI. |
-| **GitOps через Flux** | `GitRepository` + `Kustomization` с `prune: true` | Кластер сам тянет состояние из git; удалил файл — ресурс удалится. |
+| **GitOps (у них через Flux)** | `GitRepository` + `Kustomization` с `prune: true` | Кластер сам тянет состояние из git; удалил файл — ресурс удалится. Идею берём, инструмент — ArgoCD (`Application` с `syncPolicy.automated.prune: true`), см. раздел 3. |
 | **CI на каждый PR** | `yamllint`, `helm lint`, `kustomize build` | Сломанный YAML ловится до кластера. |
 | **Безопасный базовый чарт** | `runAsNonRoot`, `readOnlyRootFilesystem`, `drop: [ALL]`, `allowPrivilegeEscalation: false`, `emptyDir` под `/tmp`, probes, requests/limits, `topologySpreadConstraints` | Это и есть baseline для своих чартов (FastAPI, worker). Можно взять как чек-лист. |
 | **Версии инструментов зафиксированы в файле** | `.env` с `MINIKUBE_VERSION`, `FLUX_VERSION` | Воспроизводимость окружения. |
@@ -23,27 +23,27 @@
 
 | Проблема | Почему плохо | Как у нас |
 |---|---|---|
-| **Собранный `.tgz` чарта лежит в git** (`apps/httpbin/.charts/httpbin-0.1.0.tgz`) | Исходники и архив расходятся, если забыть `make helm-package`. Flux по умолчанию (`reconcileStrategy: ChartVersion`) пересобирает релиз только при смене `version` в `Chart.yaml`, так что правка без bump версии молча не доедет. | Ссылаемся на папку чарта напрямую (helmfile умеет локальный путь; Flux тоже, с `reconcileStrategy: Revision`). Архивы в git не храним. |
+| **Собранный `.tgz` чарта лежит в git** (`apps/httpbin/.charts/httpbin-0.1.0.tgz`) | Исходники и архив расходятся, если забыть `make helm-package`. Flux по умолчанию (`reconcileStrategy: ChartVersion`) пересобирает релиз только при смене `version` в `Chart.yaml`, так что правка без bump версии молча не доедет. | Ссылаемся на папку чарта напрямую: helmfile умеет локальный путь, ArgoCD рендерит чарт из папки в git на каждой ревизии. Архивы в git не храним. |
 | **Скрытые папки `.helm/`, `.charts/`, `.github/` внутри подпапок** | Не видны в `ls`, путают; GitHub не считает вложенный `.github` своим — он работает лишь потому, что на него ссылаются по пути. | Обычные имена: `chart/`, CI — только в корневом `.github/workflows/`. |
 | **dev / stage / prod — три одинаковых HelmRelease** | Окружения ничем не отличаются: нет своих values, реплик, ресурсов. Это копипаста, а не окружения. | Одно окружение (`minikube`). Второе добавляем, только когда у него появится реальная разница — через overlay/`environments` в helmfile. |
 | **Образ `:latest`** (и `appVersion: "latest"`) | Невоспроизводимо: сегодня и завтра под тем же тегом разный образ; откат невозможен. | Только зафиксированные теги (лучше с digest). |
 | **Хак с `binfmt` для эмуляции amd64** | Выбран образ только под amd64, и вместо замены образа кластер эмулирует архитектуру. К тому же `minikube ssh -- docker run` не сработает на нашем кластере: у нас runtime `containerd`, а не docker. | Выбирать multi-arch образы (для httpbin есть `mccutchen/go-httpbin`). На Apple Silicon проверять `docker manifest inspect <image>`. |
-| **Устаревшие API Flux** (`helm.toolkit.fluxcd.io/v2beta1`, `source.toolkit.fluxcd.io/v1beta2`) | Deprecated; в новых версиях Flux удаляются. | Если дойдём до Flux — только GA-версии (`HelmRelease v2`, `GitRepository v1`). |
+| **Устаревшие API Flux** (`helm.toolkit.fluxcd.io/v2beta1`, `source.toolkit.fluxcd.io/v1beta2`) | Deprecated; в новых версиях Flux удаляются. | Flux не используем. Для ArgoCD то же правило: только GA API (`argoproj.io/v1alpha1` у `Application` — текущая стабильная версия). |
 | **Файл `.env` в git** | По соглашению `.env` — локальные секреты, и его почти везде игнорируют. Хранить там версии — ловушка: кто-то допишет туда токен и закоммитит. | Версии — в `versions.mk`; `.env` в `.gitignore`. |
-| **`flux install` + `kubectl apply` вместо `flux bootstrap`** | Flux не управляет сам собой из git, его версия и настройки нигде не описаны. | Если Flux — то `flux bootstrap`. |
+| **`flux install` + `kubectl apply` вместо `flux bootstrap`** | Flux не управляет сам собой из git, его версия и настройки нигде не описаны. | ArgoCD ставится через helmfile (`make up`) с зафиксированной версией чарта и values в git. |
 | **Опечатки и пустые файлы** (`httbin-chart`, пустой `apps/httpbin/README.md`) | Мелочь, но на ревью бросается в глаза. | Пустых README не держим. |
 | **Ресурсы кластера 2 CPU / 2 GB** | Для одного httpbin хватает, для нашего стека нет. | 4 CPU / 8 GB, параметры в `versions.mk`. |
 
-## 3. Решение: helmfile сейчас, Flux потом
+## 3. Решение: helmfile для платформы, ArgoCD для приложений
 
-| | helmfile (push) | Flux (pull, GitOps) |
+| | helmfile (push) | ArgoCD (pull, GitOps) |
 |---|---|---|
-| Как применяется | `make platform-apply` с твоей машины | Контроллер в кластере тянет git раз в N минут |
-| Цикл правки | Сохранил → `helmfile diff` → `apply` | Сохранил → commit → **push** → ждать reconcile |
-| Ручные шаги (bootstrap Vault) | Естественно ложатся между `apply` | Надо разносить по зависимостям/`dependsOn`, ручные шаги ломают «всё из git» |
-| Ценность для собеседования | Нормально | Выше: GitOps — то, что спрашивают |
+| Что применяет | Платформу: traefik, cert-manager, CNPG, Vault, VSO, redis, rabbitmq, ARC, сам ArgoCD | Своё приложение: `tasks-api` (`k8s/apps/tasks-api/argocd-app.yaml`) |
+| Как применяется | `make up` / `make platform-*-apply` с твоей машины | Контроллер в кластере тянет git и синхронизирует |
+| Цикл правки | Сохранил → `helmfile diff` → `apply` | Сохранил → commit → push → sync |
+| Ручные шаги (bootstrap Vault) | Естественно ложатся между фазами `make up` | Не нужны: приложение получает секреты через VSO |
 
-**Рекомендация:** этапы 1–N делаем на helmfile — быстрый цикл, легко отлаживать, Vault bootstrap проще. Финальным этапом переводим на Flux: values-файлы из `k8s/platform/*/values.yaml` остаются теми же, меняется только «кто применяет». Структура ниже сделана так, чтобы этот переход был добавлением папки `k8s/clusters/minikube/flux/`, а не переездом.
+**Решение (2026-11-26):** Flux не используем — на целевой работе ArgoCD, и второй GitOps-инструмент только дублировал бы его. Платформа остаётся на helmfile: её поднятие связано с bootstrap Vault и порядком фаз. Приложения деплоит ArgoCD. Перевод платформенных чартов в ArgoCD (app-of-apps) — возможный отдельный этап, если понадобится чистый GitOps для всего кластера.
 
 ## 4. Целевая структура
 
@@ -143,15 +143,14 @@ Composite actions, как в референсе, для такого разме�
 - [ ] **R7. Vault: `k8s/platform/vault-kms`, `k8s/platform/vault`, `make/vault.mk`.** Проверка: шаг 5 раздела 9 этапа 1.
 - [ ] **R8. `.yamllint` + `make lint` + CI.** Проверка: `make lint` зелёный локально, workflow зелёный на PR.
 - [ ] **R9. `README.md`:** назначение, требования, `make up`, ссылки на `docs/`.
-- [ ] **Позже:** `apps/api`, `apps/worker` со своими чартами; финальный этап — переход на Flux (`flux bootstrap`, `k8s/clusters/minikube/flux/`).
+- [ ] **Позже:** `apps/api`, `apps/worker` со своими чартами, деплой через ArgoCD.
 
 Каждый пункт — отдельный коммит (Conventional Commits: `chore: …`, `feat(k8s): …`, `ci: …`).
 
 📖 Makefile self-documenting help: https://marmelab.com/blog/2016/02/29/auto-documented-makefile.html
 📖 Kustomize: https://kubectl.docs.kubernetes.io/references/kustomize/
 📖 helmfile: https://helmfile.readthedocs.io/
-📖 Flux repo structure: https://fluxcd.io/flux/guides/repository-structure/
-📖 Flux HelmRelease (reconcileStrategy): https://fluxcd.io/flux/components/helm/helmreleases/
+📖 ArgoCD automated sync / prune: https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/
 📖 kubeconform: https://github.com/yannh/kubeconform
 📖 gitleaks: https://github.com/gitleaks/gitleaks
 📖 Recommended labels: https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/
