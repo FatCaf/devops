@@ -46,7 +46,7 @@ test-vault-raft: ## vault-0 runs on Raft with HA and answers over TLS verified b
 		|| { echo "FAIL: vault-0 is not a Raft HA node with an https leader address (TLS or CA broken?)"; exit 1; }
 	@echo "vault-0 on Raft, HA leader over https, TLS verified with VAULT_CACERT"
 
-test-vault-config: ## Vault auth methods, audit, k8s roles, TOTP, KV paths and dynamic DB credentials (needs primary.vault-init.json)
+test-vault-config: ## Vault auth methods, audit, k8s roles, TOTP, KV paths and dynamic DB credentials (needs the vault-0-root Keychain item)
 	@./scripts/test-vault-config.sh
 
 test-vso: ## Every VaultStaticSecret is Ready and its destination Secret exists

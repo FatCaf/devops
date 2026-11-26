@@ -39,6 +39,15 @@ is_unsealed() {
   vault_status_json "$1" | jq -e '.sealed == false' >/dev/null
 }
 
+store_init_secrets() {
+  local init_json="$1" fallback_file="$2" key_item="$3" key_value="$4" root_item="$5" root_value="$6"
+  if ! ( printf '%s' "$key_value" | keychain_write "$key_item" \
+      && printf '%s' "$root_value" | keychain_write "$root_item" ); then
+    printf '%s\n' "$init_json" > "$fallback_file"
+    fail "could not store secrets in Keychain, saved the init output to $fallback_file instead"
+  fi
+}
+
 archive_previous_init_files() {
   local files=() file destination
   for file in "$KMS_INIT_FILE" "$PRIMARY_INIT_FILE"; do
@@ -59,12 +68,18 @@ is_initialized "$KMS_POD" && fail "$KMS_POD is already initialized, this script 
 archive_previous_init_files
 
 log "Initializing $KMS_POD"
-kubectl exec -n "$NS" "$KMS_POD" -- vault operator init -key-shares=1 -key-threshold=1 -format=json > "$KMS_INIT_FILE"
-KMS_UNSEAL_KEY="$(jq -r '.unseal_keys_b64[0]' "$KMS_INIT_FILE")"
-KMS_ROOT_TOKEN="$(jq -r '.root_token' "$KMS_INIT_FILE")"
+KMS_INIT_JSON="$(kubectl exec -n "$NS" "$KMS_POD" -- vault operator init -key-shares=1 -key-threshold=1 -format=json)"
+KMS_UNSEAL_KEY="$(printf '%s' "$KMS_INIT_JSON" | jq -er '.unseal_keys_b64[0]')"
+KMS_ROOT_TOKEN="$(printf '%s' "$KMS_INIT_JSON" | jq -er '.root_token')"
+
+log "Storing vault-kms unseal key and root token in Keychain"
+store_init_secrets "$KMS_INIT_JSON" "$KMS_INIT_FILE" \
+  "$KMS_UNSEAL_KEYCHAIN_ITEM" "$KMS_UNSEAL_KEY" "$KMS_ROOT_KEYCHAIN_ITEM" "$KMS_ROOT_TOKEN"
 
 log "Unsealing $KMS_POD"
-kubectl exec -n "$NS" "$KMS_POD" -- vault operator unseal "$KMS_UNSEAL_KEY" >/dev/null
+# shellcheck disable=SC2016
+printf '%s\n' "$KMS_UNSEAL_KEY" | kubectl exec -i -n "$NS" "$KMS_POD" -- \
+  sh -c 'read -r key; vault operator unseal "$key"' >/dev/null
 is_unsealed "$KMS_POD" || fail "$KMS_POD is still sealed"
 
 log "Configuring transit engine, autounseal key and policy"
@@ -97,7 +112,13 @@ wait_for_vault_api "$PRIMARY_POD"
 is_initialized "$PRIMARY_POD" && fail "$PRIMARY_POD is already initialized"
 
 log "Initializing $PRIMARY_POD"
-kubectl exec -n "$NS" "$PRIMARY_POD" -- vault operator init -recovery-shares=1 -recovery-threshold=1 -format=json > "$PRIMARY_INIT_FILE"
+PRIMARY_INIT_JSON="$(kubectl exec -n "$NS" "$PRIMARY_POD" -- vault operator init -recovery-shares=1 -recovery-threshold=1 -format=json)"
+PRIMARY_RECOVERY_KEY="$(printf '%s' "$PRIMARY_INIT_JSON" | jq -er '.recovery_keys_b64[0]')"
+PRIMARY_ROOT_TOKEN="$(printf '%s' "$PRIMARY_INIT_JSON" | jq -er '.root_token')"
+
+log "Storing vault-0 recovery key and root token in Keychain"
+store_init_secrets "$PRIMARY_INIT_JSON" "$PRIMARY_INIT_FILE" \
+  "$PRIMARY_RECOVERY_KEYCHAIN_ITEM" "$PRIMARY_RECOVERY_KEY" "$PRIMARY_ROOT_KEYCHAIN_ITEM" "$PRIMARY_ROOT_TOKEN"
 
 log "Waiting for $PRIMARY_POD to auto-unseal"
 waited=0
@@ -110,11 +131,13 @@ kubectl exec -n "$NS" "$PRIMARY_POD" -- vault status | grep -E 'Seal Type|Initia
 
 cat <<EOF
 
-Done. Secrets written (chmod 600, gitignored by *.vault-init.json):
-  $KMS_INIT_FILE      vault-kms unseal key + root token
-  $PRIMARY_INIT_FILE  primary recovery key + root token
+Done. Secrets written:
+  Keychain (login), account $KEYCHAIN_ACCOUNT:
+    $KMS_UNSEAL_KEYCHAIN_ITEM   vault-kms unseal key
+    $KMS_ROOT_KEYCHAIN_ITEM     vault-kms root token
+    $PRIMARY_RECOVERY_KEYCHAIN_ITEM     vault-0 recovery key
+    $PRIMARY_ROOT_KEYCHAIN_ITEM         vault-0 root token (break-glass; vault-terraform, vault-kv-seed and tests read it)
 
-make vault-terraform and make vault-kv-seed read the root token from the primary file,
-so keep it here and copy both files to Keychain. A later bootstrap on a fresh cluster
-moves them to $BACKUP_ROOT/<UTC timestamp>/.
+A later bootstrap on a fresh cluster overwrites these Keychain items and moves
+legacy *.vault-init.json files to $BACKUP_ROOT/<UTC timestamp>/.
 EOF
