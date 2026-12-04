@@ -9,7 +9,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/FatCaf/devops.git
-    targetRevision: main
+    targetRevision: feat/argocd-app-of-apps
     path: k8s/base
   destination:
     server: https://kubernetes.default.svc
