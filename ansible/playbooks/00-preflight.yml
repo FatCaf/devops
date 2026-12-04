@@ -1,0 +1,38 @@
+---
+- name: Preflight
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    group/kubernetes.core.k8s:
+      context: "{{ kube_context }}"
+  tasks:
+    - name: Tools are installed
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - helm version --short
+        - kubectl version --client
+        - minikube version --short
+      changed_when: false
+
+    - name: Read minikube status
+      ansible.builtin.command: minikube status -p {{ minikube_profile }} -o json
+      register: minikube_status
+      changed_when: false
+      failed_when: false
+
+    - name: Minikube is running
+      ansible.builtin.assert:
+        that:
+          - minikube_status.stdout | length > 0
+          - (minikube_status.stdout | from_json).Host == 'Running'
+          - (minikube_status.stdout | from_json).APIServer == 'Running'
+        fail_msg: "minikube profile {{ minikube_profile }} is not running: make cluster-up"
+        quiet: true
+
+    - name: API server answers
+      kubernetes.core.k8s_cluster_info:
+      register: cluster_info
+
+    - name: Show cluster version
+      ansible.builtin.debug:
+        msg: "Kubernetes {{ cluster_info.version.server.kubernetes.gitVersion }}"

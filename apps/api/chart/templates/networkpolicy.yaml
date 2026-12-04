@@ -70,6 +70,7 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+    {{- if .Values.vault.enabled }}
     # 3. Vault API (specifically vault server, excluding vault-kms)
     - to:
         - namespaceSelector:
@@ -82,6 +83,7 @@ spec:
       ports:
         - protocol: TCP
           port: 8200
+    {{- end }}
     # 4. Redis Cache
     - to:
         - namespaceSelector:
@@ -134,6 +136,7 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+    {{- if .Values.vault.enabled }}
     - to:
         - namespaceSelector:
             matchLabels:
@@ -145,6 +148,7 @@ spec:
       ports:
         - protocol: TCP
           port: 8200
+    {{- end }}
     - to:
         - namespaceSelector:
             matchLabels:

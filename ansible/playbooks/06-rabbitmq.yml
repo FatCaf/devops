@@ -1,0 +1,85 @@
+---
+- name: RabbitMQ
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    group/kubernetes.core.k8s:
+      context: "{{ kube_context }}"
+    kubernetes.core.helm:
+      context: "{{ kube_context }}"
+  vars:
+    rabbitmq_admin_password: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/rabbitmq-admin ' ~ password_spec) }}"
+    rabbitmq_erlang_cookie: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/rabbitmq-erlang-cookie ' ~ erlang_cookie_spec) }}"
+    rabbitmq_app_password: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/rabbitmq-app ' ~ password_spec) }}"
+    rabbitmq_admin_definitions:
+      vhosts:
+        - name: /
+      users:
+        - name: "{{ rabbitmq_admin_user }}"
+          password: "{{ rabbitmq_admin_password }}"
+          tags: administrator
+      permissions:
+        - user: "{{ rabbitmq_admin_user }}"
+          vhost: /
+          configure: .*
+          write: .*
+          read: .*
+    rabbitmq_app_definitions:
+      vhosts:
+        - name: /
+      users:
+        - name: "{{ rabbitmq_app_user }}"
+          password: "{{ rabbitmq_app_password }}"
+          tags: ""
+      permissions:
+        - user: "{{ rabbitmq_app_user }}"
+          vhost: /
+          configure: '^tasks\.work.*'
+          write: '^(tasks\.work.*|amq\.default)$'
+          read: '^tasks\.work.*'
+  tasks:
+    - name: Helm repository bitnami is configured
+      kubernetes.core.helm_repository:
+        name: "{{ charts.rabbitmq.repo }}"
+        repo_url: "{{ charts.rabbitmq.url }}"
+
+    - name: Secret rabbitmq-secret exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: rabbitmq-secret
+            namespace: messaging
+          type: Opaque
+          data:
+            rabbitmq-password: "{{ rabbitmq_admin_password | b64encode }}"
+            rabbitmq-erlang-cookie: "{{ rabbitmq_erlang_cookie | b64encode }}"
+            definitions-admin.json: "{{ rabbitmq_admin_definitions | to_json | b64encode }}"
+      no_log: true
+
+    - name: Secret rabbitmq-app-definitions exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: rabbitmq-app-definitions
+            namespace: messaging
+          type: Opaque
+          data:
+            definitions-app.json: "{{ rabbitmq_app_definitions | to_json | b64encode }}"
+      no_log: true
+
+    - name: Release rabbitmq is deployed
+      kubernetes.core.helm:
+        name: rabbitmq
+        chart_ref: "{{ charts.rabbitmq.chart }}"
+        chart_version: "{{ charts.rabbitmq.version }}"
+        release_namespace: messaging
+        values_files:
+          - "{{ repo_root }}/k8s/platform/rabbitmq/values.yaml"
+        wait: true
+        wait_timeout: 5m

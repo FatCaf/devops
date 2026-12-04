@@ -1,0 +1,19 @@
+---
+- name: Preflight
+  ansible.builtin.import_playbook: playbooks/00-preflight.yml
+- name: Namespaces and storage class
+  ansible.builtin.import_playbook: playbooks/01-namespaces.yml
+- name: Monitoring
+  ansible.builtin.import_playbook: playbooks/02-monitoring.yml
+- name: CloudNativePG operator
+  ansible.builtin.import_playbook: playbooks/03-cnpg.yml
+- name: PostgreSQL cluster
+  ansible.builtin.import_playbook: playbooks/04-postgres.yml
+- name: Redis
+  ansible.builtin.import_playbook: playbooks/05-redis.yml
+- name: RabbitMQ
+  ansible.builtin.import_playbook: playbooks/06-rabbitmq.yml
+- name: Tasks API
+  ansible.builtin.import_playbook: playbooks/07-app.yml
+- name: Verify
+  ansible.builtin.import_playbook: playbooks/08-verify.yml

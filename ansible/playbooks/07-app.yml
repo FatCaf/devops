@@ -1,0 +1,90 @@
+---
+- name: Tasks API
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    group/kubernetes.core.k8s:
+      context: "{{ kube_context }}"
+    kubernetes.core.helm:
+      context: "{{ kube_context }}"
+  vars:
+    bootstrap_env: "{{ repo_root }}/bootstrap.env"
+    ghcr_user: "{{ lookup('ansible.builtin.ini', 'GHCR_USERNAME', type='properties', file=bootstrap_env) }}"
+    ghcr_token: "{{ lookup('ansible.builtin.ini', 'GHCR_TOKEN', type='properties', file=bootstrap_env) }}"
+    ghcr_dockerconfig:
+      auths:
+        ghcr.io:
+          username: "{{ ghcr_user }}"
+          password: "{{ ghcr_token }}"
+          auth: "{{ (ghcr_user ~ ':' ~ ghcr_token) | b64encode }}"
+    redis_password: "{{ lookup('ansible.builtin.file', secrets_dir ~ '/redis') }}"
+    rabbitmq_app_password: "{{ lookup('ansible.builtin.file', secrets_dir ~ '/rabbitmq-app') }}"
+  tasks:
+    - name: GHCR credentials are set in bootstrap.env
+      ansible.builtin.assert:
+        that:
+          - ghcr_user | length > 0
+          - ghcr_token | length > 0
+        fail_msg: "GHCR_USERNAME and GHCR_TOKEN must be set in {{ bootstrap_env }}"
+        quiet: true
+      no_log: true
+
+    - name: Secret ghcr-pull exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: ghcr-pull
+            namespace: "{{ app_namespace }}"
+          type: kubernetes.io/dockerconfigjson
+          data:
+            .dockerconfigjson: "{{ ghcr_dockerconfig | to_json | b64encode }}"
+      no_log: true
+
+    - name: Read CNPG application credentials
+      kubernetes.core.k8s_info:
+        kind: Secret
+        namespace: "{{ pg_namespace }}"
+        name: "{{ pg_cluster_name }}-app"
+      register: pg_app
+      no_log: true
+
+    - name: CNPG application Secret is present
+      ansible.builtin.assert:
+        that:
+          - pg_app.resources | length == 1
+        fail_msg: "Secret {{ pg_namespace }}/{{ pg_cluster_name }}-app not found: run playbooks/04-postgres.yml"
+        quiet: true
+
+    - name: Secret tasks-api-secrets exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ app_secret_name }}"
+            namespace: "{{ app_namespace }}"
+          type: Opaque
+          data:
+            db-username: "{{ pg_app.resources[0].data.username }}"
+            db-password: "{{ pg_app.resources[0].data.password }}"
+            redis-password: "{{ redis_password | b64encode }}"
+            rabbitmq-username: "{{ rabbitmq_app_user | b64encode }}"
+            rabbitmq-password: "{{ rabbitmq_app_password | b64encode }}"
+      no_log: true
+
+    - name: Release tasks-api is deployed
+      kubernetes.core.helm:
+        name: "{{ app_release }}"
+        chart_ref: "{{ repo_root }}/apps/api/chart"
+        release_namespace: "{{ app_namespace }}"
+        values:
+          vault:
+            enabled: false
+          secrets:
+            existingSecret: "{{ app_secret_name }}"
+        wait: true
+        wait_timeout: 10m

@@ -70,3 +70,34 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- end }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
+
+{{- define "tasks-api.secretsVolumeMount" -}}
+- name: app-secrets
+  mountPath: /vault/secrets
+  readOnly: true
+{{- end }}
+
+{{- define "tasks-api.secretsVolume" -}}
+{{- $values := .root.Values -}}
+- name: app-secrets
+  secret:
+    secretName: {{ $values.secrets.existingSecret }}
+    defaultMode: 0440
+    items:
+      - key: {{ $values.secrets.keys.databaseUsername }}
+        path: db-username
+      - key: {{ $values.secrets.keys.databasePassword }}
+        path: db-password
+      {{- if .services }}
+      {{- if $values.redis.enabled }}
+      - key: {{ $values.secrets.keys.redisPassword }}
+        path: redis
+      {{- end }}
+      {{- if $values.rabbitmq.enabled }}
+      - key: {{ $values.secrets.keys.rabbitmqUsername }}
+        path: rabbitmq-username
+      - key: {{ $values.secrets.keys.rabbitmqPassword }}
+        path: rabbitmq-password
+      {{- end }}
+      {{- end }}
+{{- end }}
