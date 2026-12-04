@@ -38,7 +38,7 @@ releases:
     labels:
       phase: core
     chart: argo/argo-cd
-    version: 7.7.16
+    version: 10.18.2
     values:
       - k8s/platform/argocd/values.yaml
 

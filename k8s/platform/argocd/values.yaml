@@ -23,6 +23,28 @@ configs:
         end
       end
       return hs
+    resource.customizations.health.Service: |
+      hs = {}
+      hs.status = "Healthy"
+      hs.message = ""
+      if obj.spec ~= nil and obj.spec.type == "LoadBalancer" then
+        local ingress = nil
+        if obj.status ~= nil and obj.status.loadBalancer ~= nil then
+          ingress = obj.status.loadBalancer.ingress
+        end
+        if ingress == nil or #ingress == 0 then
+          hs.message = "LoadBalancer address pending; on minikube run make tunnel"
+        end
+      end
+      return hs
+    resource.customizations.health.networking.k8s.io_Ingress: |
+      hs = {}
+      hs.status = "Healthy"
+      hs.message = ""
+      if obj.status == nil or obj.status.loadBalancer == nil or obj.status.loadBalancer.ingress == nil then
+        hs.message = "Ingress address pending; on minikube run make tunnel"
+      end
+      return hs
     resource.customizations.health.postgresql.cnpg.io_Cluster: |
       hs = {}
       hs.status = "Progressing"
