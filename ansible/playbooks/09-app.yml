@@ -55,7 +55,7 @@
       ansible.builtin.assert:
         that:
           - pg_app.resources | length == 1
-        fail_msg: "Secret {{ pg_namespace }}/{{ pg_cluster_name }}-app not found: run playbooks/04-postgres.yml"
+        fail_msg: "Secret {{ pg_namespace }}/{{ pg_cluster_name }}-app not found: run playbooks/06-postgres.yml"
         quiet: true
 
     - name: Secret tasks-api-secrets exists

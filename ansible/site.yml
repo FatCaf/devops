@@ -5,15 +5,19 @@
   ansible.builtin.import_playbook: playbooks/01-namespaces.yml
 - name: Monitoring
   ansible.builtin.import_playbook: playbooks/02-monitoring.yml
-- name: CloudNativePG operator
-  ansible.builtin.import_playbook: playbooks/03-cnpg.yml
+- name: Cert-manager
+  ansible.builtin.import_playbook: playbooks/03-cert-manager.yml
+- name: CloudNativePG operator and Barman Cloud plugin
+  ansible.builtin.import_playbook: playbooks/04-cnpg.yml
+- name: Object storage for backups
+  ansible.builtin.import_playbook: playbooks/05-object-storage.yml
 - name: PostgreSQL cluster
-  ansible.builtin.import_playbook: playbooks/04-postgres.yml
+  ansible.builtin.import_playbook: playbooks/06-postgres.yml
 - name: Redis
-  ansible.builtin.import_playbook: playbooks/05-redis.yml
+  ansible.builtin.import_playbook: playbooks/07-redis.yml
 - name: RabbitMQ
-  ansible.builtin.import_playbook: playbooks/06-rabbitmq.yml
+  ansible.builtin.import_playbook: playbooks/08-rabbitmq.yml
 - name: Tasks API
-  ansible.builtin.import_playbook: playbooks/07-app.yml
+  ansible.builtin.import_playbook: playbooks/09-app.yml
 - name: Verify
-  ansible.builtin.import_playbook: playbooks/08-verify.yml
+  ansible.builtin.import_playbook: playbooks/10-verify.yml

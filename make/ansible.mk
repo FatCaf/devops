@@ -13,8 +13,8 @@ ansible-up: ansible-deps ## Install the stage-8 stack on an empty minikube with 
 ansible-check: ansible-deps ## Dry run of the Ansible stack: show what would change
 	$(ANSIBLE_RUN) ansible-playbook site.yml --check --diff
 
-ansible-update: ansible-deps ## Re-run one component playbook, e.g. make ansible-update COMPONENT=05-redis
-	@test -n "$(COMPONENT)" || { echo "usage: make ansible-update COMPONENT=05-redis"; exit 1; }
+ansible-update: ansible-deps ## Re-run one component playbook, e.g. make ansible-update COMPONENT=07-redis
+	@test -n "$(COMPONENT)" || { echo "usage: make ansible-update COMPONENT=07-redis"; exit 1; }
 	$(ANSIBLE_RUN) ansible-playbook playbooks/$(COMPONENT).yml
 
 ansible-lint: ## Syntax check and ansible-lint for the Ansible playbooks

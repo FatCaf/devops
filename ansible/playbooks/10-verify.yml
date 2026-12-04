@@ -18,6 +18,18 @@
           status: "True"
         wait_timeout: 300
 
+    - name: PostgreSQL WAL archiving works
+      kubernetes.core.k8s_info:
+        api_version: postgresql.cnpg.io/v1
+        kind: Cluster
+        namespace: "{{ pg_namespace }}"
+        name: "{{ pg_cluster_name }}"
+        wait: true
+        wait_condition:
+          type: ContinuousArchiving
+          status: "True"
+        wait_timeout: 300
+
     - name: Deployments are Available
       kubernetes.core.k8s_info:
         api_version: apps/v1
@@ -30,8 +42,16 @@
           status: "True"
         wait_timeout: 300
       loop:
+        - namespace: cert-manager
+          name: cert-manager
+        - namespace: cert-manager
+          name: cert-manager-webhook
         - namespace: cnpg-system
           name: cnpg-cloudnative-pg
+        - namespace: cnpg-system
+          name: plugin-barman-cloud
+        - namespace: "{{ backup_namespace }}"
+          name: rustfs
         - namespace: monitoring
           name: kube-prometheus-stack-grafana
         - namespace: monitoring
@@ -59,6 +79,32 @@
         - namespace: monitoring
           name: prometheus-kube-prometheus-stack-prometheus-0
 
+    - name: ObjectStore rustfs-store exists
+      kubernetes.core.k8s_info:
+        api_version: barmancloud.cnpg.io/v1
+        kind: ObjectStore
+        namespace: "{{ pg_namespace }}"
+        name: rustfs-store
+      register: object_store
+      failed_when: object_store.resources | length != 1
+
+    - name: A scheduled backup has completed
+      kubernetes.core.k8s_info:
+        api_version: postgresql.cnpg.io/v1
+        kind: Backup
+        namespace: "{{ pg_namespace }}"
+        label_selectors:
+          - cnpg.io/cluster={{ pg_cluster_name }}
+          - cnpg.io/scheduled-backup={{ pg_scheduled_backup }}
+      register: pg_backups
+      until: >-
+        pg_backups.resources
+        | selectattr('status.phase', 'defined')
+        | selectattr('status.phase', 'equalto', 'completed')
+        | list | length > 0
+      retries: 30
+      delay: 10
+
     - name: Read Helm releases
       kubernetes.core.helm_info:
         name: "{{ item.name }}"
@@ -67,8 +113,12 @@
       loop:
         - namespace: monitoring
           name: kube-prometheus-stack
+        - namespace: cert-manager
+          name: cert-manager
         - namespace: cnpg-system
           name: cnpg
+        - namespace: cnpg-system
+          name: plugin-barman-cloud
         - namespace: cache
           name: redis
         - namespace: messaging
@@ -83,3 +133,15 @@
       loop: "{{ releases.results }}"
       loop_control:
         label: "{{ item.item.name }}"
+
+    - name: Show backup summary
+      vars:
+        last_backup: >-
+          {{ pg_backups.resources
+          | selectattr('status.phase', 'defined')
+          | selectattr('status.phase', 'equalto', 'completed')
+          | sort(attribute='status.stoppedAt') | last }}
+      ansible.builtin.debug:
+        msg: >-
+          {{ pg_namespace }}/{{ last_backup.metadata.name }} {{ last_backup.status.phase }}
+          at {{ last_backup.status.stoppedAt }} to {{ last_backup.status.destinationPath | default('s3://' ~ rustfs_pg_bucket ~ '/') }}
