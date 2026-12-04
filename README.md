@@ -136,6 +136,6 @@ To stop and restart Minikube without data loss (data in Postgres, Vault, and Rus
 ```bash
 minikube stop
 minikube start
-make vault-resume       # Unseal KMS, reissue the autounseal token if it expired, wait for vault-0 to unseal via Transit
+make vault-resume       # After minikube stop/start only (after minikube delete run make up). Unseal KMS, reissue the autounseal token if it expired, wait for vault-0 to unseal via Transit
 make tunnel             # In a separate terminal
 ```

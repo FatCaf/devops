@@ -86,6 +86,8 @@ restart_primary() {
   wait_for_vault_api "$PRIMARY_POD"
 }
 
+kubectl get pod -n "$NS" "$KMS_POD" >/dev/null 2>&1 \
+  || fail "$KMS_POD does not exist: the cluster was recreated, run make up (vault-resume is for a stopped and restarted cluster)"
 unseal_kms
 
 token_refreshed=false

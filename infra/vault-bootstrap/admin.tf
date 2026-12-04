@@ -8,6 +8,8 @@ resource "vault_auth_backend" "userpass" {
 
 resource "vault_identity_entity" "admin" {
   name = var.admin_username
+
+  depends_on = [vault_audit.stdout]
 }
 
 resource "vault_identity_entity_alias" "admin" {
@@ -29,6 +31,8 @@ resource "vault_userpass_auth_backend_user" "admin" {
 resource "vault_identity_mfa_totp" "admin" {
   issuer                  = "devops-practice-vault"
   max_validation_attempts = 5
+
+  depends_on = [vault_audit.stdout]
 }
 
 resource "vault_identity_mfa_login_enforcement" "userpass" {

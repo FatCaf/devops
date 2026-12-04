@@ -23,11 +23,15 @@ resource "vault_jwt_auth_backend" "github" {
 resource "vault_policy" "terraform_plan" {
   name   = "terraform-plan"
   policy = file("${path.module}/policies/terraform-plan.hcl")
+
+  depends_on = [vault_audit.stdout]
 }
 
 resource "vault_policy" "terraform_apply" {
   name   = "terraform-apply"
   policy = file("${path.module}/policies/terraform-apply.hcl")
+
+  depends_on = [vault_audit.stdout]
 }
 
 resource "vault_jwt_auth_backend_role" "terraform_plan" {
