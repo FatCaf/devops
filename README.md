@@ -49,12 +49,14 @@ make up
 |---|---|
 | `bootstrap-env-check` | Validates `bootstrap.env`, the GitHub App PEM and the required CLI tools before anything is created |
 | `cluster-up`, `base-apply`, `secrets` | Minikube with Calico, namespaces and StorageClass, generated RustFS root and Grafana admin secrets |
-| `platform-core-apply` | Helm releases labelled `phase: core`: Traefik, cert-manager, CNPG, barman plugin, kube-prometheus-stack, ArgoCD, ARC controller, vault-kms |
-| `storage-apply` | RustFS, buckets, IAM policies, scoped users and their consumer secrets |
+| `storage-iam-keys`, `storage-iam-sync` | Scoped RustFS user keys in `backup/rustfs-iam-users` and their consumer secrets (`database/pg-backup-s3`, `vault/vault-snapshot-s3`, `vault/vault-kms-backup-s3`) |
+| `platform-core-apply` | Helm releases labelled `phase: core`: ArgoCD and vault-kms |
+| `argocd-bootstrap` | Creates the `argocd/repo-devops` repository secret from `bootstrap.env` if absent (VSO takes it over later), applies the app-of-apps Application `root` (`k8s/argocd/root.yaml`) |
+| `argocd-platform-wait` | Waits until `root` and its children in `k8s/argocd/apps` are Synced and Healthy, in sync waves: 0 `base`; 1 Traefik, cert-manager, CNPG, kube-prometheus-stack, ARC controller; 2 barman plugin; 3 RustFS (bucket and IAM Jobs run as PostSync hooks); 4 Postgres cluster `pg` |
 | `vault-apply` | Vault NetworkPolicies, cert-manager TLS for vault and vault-kms, snapshot and vault-kms backup CronJobs, alerts, CA copied to consumer namespaces |
 | `platform-vault-apply` | Primary Vault release (`phase: vault`) |
 | `vault-ensure` | `vault-bootstrap` unless vault-0 is already initialised: inits vault-kms, transit auto-unseal, inits vault-0; keys and root tokens go to the login Keychain, account `devops-practice`: `vault-kms-0-unseal`, `vault-kms-0-root`, `vault-0-recovery`, `vault-0-root`. Legacy `*.vault-init.json` files of a previous cluster are moved to `~/vault-backups/<UTC timestamp>/` first |
-| `db-apply`, `db-roles-wait`, `db-grants` | CNPG cluster, wait for managed roles, membership options for `vault` and default privileges for `tasks_rw` |
+| `db-roles-wait`, `db-grants` | Wait for managed roles, membership options for `vault` and default privileges for `tasks_rw` |
 | `vault-terraform` | Applies `infra/vault-bootstrap` then `infra/vault` with the root token and the scoped `terraform-state-rw` RustFS key. Generates the Vault admin password into `.vault/admin-password`, enrols the admin in TOTP (QR code in `.vault/admin-totp.png`), and on the first run sets a random password for the postgres `vault` role as a SCRAM verifier; Vault rotates it right after creating the connection |
 | `vault-kv-seed` | Generates `secret/redis`, `secret/rabbitmq` and `secret/rabbitmq-app` once, writes the `bootstrap.env` secrets, copies the scoped RustFS keys to `secret/ci/terraform-state` and `secret/ci/terraform-state-ro` for CI |
 | `platform-vso-apply` | Vault Secrets Operator (`phase: vso`) |
@@ -64,7 +66,7 @@ make up
 | `vault-snapshot-now` | First Raft snapshot uploaded to RustFS |
 | `vault-kms-backup-now` | First vault-kms file backend archive (`.tar.gz` + `.sha256`) uploaded to RustFS bucket `vault-kms-backups`; restoring it also needs the `vault-kms-0-unseal` Keychain item |
 
-`platform-apply` still applies every Helm release at once for day-2 changes.
+`platform-apply` still applies every helmfile release at once for day-2 changes. Platform components in `k8s/argocd/apps` change through git: commit, push, ArgoCD syncs `main`. `storage-apply` re-runs the RustFS bucket and IAM hooks, `db-apply` hard-refreshes the `postgres` Application and waits for `pg`.
 
 All generated secrets and local files are never printed: Vault and Postgres receive them over stdin, `.vault/` is `0600`. Vault keys and root tokens live only in the login Keychain; `vault-terraform`, `vault-kv-seed` and `test-vault-config` read the root token from the `vault-0-root` item.
 

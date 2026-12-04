@@ -1,6 +1,6 @@
 .PHONY: secrets
 
-secrets: ## Create generated secrets (RustFS root, grafana-admin) if missing; scoped RustFS keys come from storage-apply
+secrets: ## Create generated secrets (RustFS root, grafana-admin) if missing; scoped RustFS keys come from storage-iam-keys
 	@if kubectl get secret rustfs-root -n backup >/dev/null 2>&1; then \
 		echo "rustfs-root already exists"; \
 	else \

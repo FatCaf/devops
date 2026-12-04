@@ -2,13 +2,13 @@
 
 RUSTFS_IAM_USERS := pg-backups vault-snapshots vault-kms-backups terraform-state-rw terraform-state-ro
 
-storage-apply: ## Deploy RustFS, buckets, IAM policies and scoped users, then sync consumer secrets
-	@$(MAKE) --no-print-directory storage-iam-keys
+storage-apply: ## Ensure scoped keys and consumer secrets, then re-run the RustFS bucket and IAM hooks via an ArgoCD sync of rustfs
+	@$(MAKE) --no-print-directory storage-iam-keys storage-iam-sync
 	kubectl delete job rustfs-create-buckets rustfs-iam -n backup --ignore-not-found
-	kubectl apply -k k8s/platform/object-storage/backup
-	kubectl rollout status deploy/rustfs -n backup --timeout=180s
+	kubectl patch application rustfs -n argocd --type merge \
+		-p '{"operation":{"initiatedBy":{"username":"make"},"sync":{"revision":"main"}}}'
+	kubectl wait --for=create job/rustfs-create-buckets job/rustfs-iam -n backup --timeout=300s
 	kubectl wait --for=condition=complete job/rustfs-create-buckets job/rustfs-iam -n backup --timeout=300s
-	@$(MAKE) --no-print-directory storage-iam-sync
 
 storage-iam-keys: ## Ensure backup/rustfs-iam-users holds a secret key for every scoped RustFS user
 	@kubectl get secret rustfs-iam-users -n backup >/dev/null 2>&1 || kubectl create secret generic rustfs-iam-users -n backup >/dev/null

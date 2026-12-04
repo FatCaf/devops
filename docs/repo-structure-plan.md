@@ -34,16 +34,16 @@
 | **Опечатки и пустые файлы** (`httbin-chart`, пустой `apps/httpbin/README.md`) | Мелочь, но на ревью бросается в глаза. | Пустых README не держим. |
 | **Ресурсы кластера 2 CPU / 2 GB** | Для одного httpbin хватает, для нашего стека нет. | 4 CPU / 8 GB, параметры в `versions.mk`. |
 
-## 3. Решение: helmfile для платформы, ArgoCD для приложений
+## 3. Решение: ArgoCD app-of-apps для платформы, helmfile для bootstrap
 
 | | helmfile (push) | ArgoCD (pull, GitOps) |
 |---|---|---|
-| Что применяет | Платформу: traefik, cert-manager, CNPG, Vault, VSO, redis, rabbitmq, ARC, сам ArgoCD | Своё приложение: `tasks-api` (`k8s/apps/tasks-api/argocd-app.yaml`) |
+| Что применяет | Bootstrap и всё, что связано с Vault: сам ArgoCD, vault-kms, Vault, VSO, redis, rabbitmq, ARC runners | Платформу через app-of-apps (`k8s/argocd/root.yaml` → `k8s/argocd/apps`): base, traefik, cert-manager, CNPG, barman plugin, kube-prometheus-stack, ARC controller, RustFS, Postgres; приложение `tasks-api` |
 | Как применяется | `make up` / `make platform-*-apply` с твоей машины | Контроллер в кластере тянет git и синхронизирует |
 | Цикл правки | Сохранил → `helmfile diff` → `apply` | Сохранил → commit → push → sync |
 | Ручные шаги (bootstrap Vault) | Естественно ложатся между фазами `make up` | Не нужны: приложение получает секреты через VSO |
 
-**Решение (2026-11-26):** Flux не используем — на целевой работе ArgoCD, и второй GitOps-инструмент только дублировал бы его. Платформа остаётся на helmfile: её поднятие связано с bootstrap Vault и порядком фаз. Приложения деплоит ArgoCD. Перевод платформенных чартов в ArgoCD (app-of-apps) — возможный отдельный этап, если понадобится чистый GitOps для всего кластера.
+**Решение (2026-11-26):** Flux не используем — на целевой работе ArgoCD, и второй GitOps-инструмент только дублировал бы его. **Обновление (2026-12-04), slice 1:** платформа без связи с Vault переехала в ArgoCD app-of-apps. `make argocd-bootstrap` создаёт секрет репозитория из `bootstrap.env` (потом его забирает VSO) и применяет `root`; порядок задают sync waves и health check `Application` в `argocd-cm`, `make argocd-platform-wait` ждёт Synced/Healthy. На helmfile остаются ArgoCD и vault-kms (bootstrap), а также Vault, VSO, redis, rabbitmq и ARC runners — их перенос это slice 2.
 
 ## 4. Целевая структура
 

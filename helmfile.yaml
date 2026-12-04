@@ -1,14 +1,6 @@
 repositories:
-  - name: traefik
-    url: https://traefik.github.io/charts
   - name: hashicorp
     url: https://helm.releases.hashicorp.com
-  - name: cnpg
-    url: https://cloudnative-pg.github.io/charts
-  - name: prometheus-community
-    url: https://prometheus-community.github.io/helm-charts
-  - name: jetstack
-    url: https://charts.jetstack.io
   - name: argo
     url: https://argoproj.github.io/argo-helm
   - name: actions-runner-controller
@@ -23,15 +15,6 @@ helmDefaults:
   createNamespace: false
 
 releases:
-  - name: traefik
-    namespace: traefik
-    labels:
-      phase: core
-    chart: traefik/traefik
-    version: 42.2.0
-    values:
-      - k8s/platform/traefik/values.yaml
-
   - name: redis
     namespace: cache
     labels:
@@ -50,38 +33,6 @@ releases:
     values:
       - k8s/platform/rabbitmq/values.yaml
 
-  - name: cert-manager
-    namespace: cert-manager
-    labels:
-      phase: core
-    chart: jetstack/cert-manager
-    version: v1.21.3
-    values:
-      - k8s/platform/cert-manager/values.yaml
-
-  - name: plugin-barman-cloud
-    namespace: cnpg-system
-    labels:
-      phase: core
-    chart: cnpg/plugin-barman-cloud
-    version: 0.8.1
-    disableValidationOnInstall: true
-    needs:
-      - cert-manager/cert-manager
-      - cnpg-system/cnpg
-    values:
-      - k8s/plugins/plugin-barman-cloud/values.yaml
-
-  - name: kube-prometheus-stack
-    namespace: monitoring
-    labels:
-      phase: core
-    chart: prometheus-community/kube-prometheus-stack
-    version: 92.13.1
-    disableValidationOnInstall: true
-    values:
-      - k8s/platform/monitoring/kube-prometheus-stack/values.yaml
-
   - name: argocd
     namespace: argocd
     labels:
@@ -90,15 +41,6 @@ releases:
     version: 7.7.16
     values:
       - k8s/platform/argocd/values.yaml
-
-  - name: cnpg
-    namespace: cnpg-system
-    labels:
-      phase: core
-    chart: cnpg/cloudnative-pg
-    version: 0.29.1
-    values:
-      - k8s/platform/cloudnative-pg/values.yaml
 
   - name: vault-kms
     namespace: vault
@@ -136,16 +78,6 @@ releases:
     values:
       - k8s/platform/vault-secrets-operator/values.yaml
 
-  - name: arc-controller
-    namespace: arc-systems
-    labels:
-      phase: core
-    chart: actions-runner-controller/gha-runner-scale-set-controller
-    version: 0.15.1
-    disableValidationOnInstall: true
-    values:
-      - k8s/platform/arc/controller-values.yaml
-
   - name: arc-devops
     namespace: arc-runners
     labels:
@@ -155,7 +87,6 @@ releases:
     wait: false
     disableValidationOnInstall: true
     needs:
-      - arc-systems/arc-controller
       - vault-secrets-operator-system/vault-secrets-operator
     values:
       - k8s/platform/arc/runners-values.yaml

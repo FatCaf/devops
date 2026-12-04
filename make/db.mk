@@ -3,8 +3,9 @@
 BARMAN_PLUGIN := barman-cloud.cloudnative-pg.io
 CLEAN_TARGET_TIME = $(shell printf '%s' '$(TARGET_TIME)' | tr -d '\r\n ')
 
-db-apply: ## Starts database
-	kubectl apply --server-side -k k8s/platform/postgres
+db-apply: ## Hard-refresh the postgres Application (synced by ArgoCD) and wait until cluster pg is Ready
+	@$(MAKE) --no-print-directory argocd-refresh APP=postgres
+	kubectl wait --for=create cluster/pg -n database --timeout=300s
 	kubectl wait --for=condition=Ready cluster/pg -n database --timeout=600s
 
 db-roles-wait: ## Wait until CNPG has created roles tasks_app, tasks_rw and vault

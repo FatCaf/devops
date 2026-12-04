@@ -2,7 +2,7 @@
 
 CRDS_CATALOG := https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
 KUBECONFORM := kubeconform -strict -summary -schema-location default -schema-location '$(CRDS_CATALOG)'
-MANIFEST_DIRS := k8s/base k8s/smoke-tests k8s/platform/postgres k8s/platform/postgres-restore k8s/platform/object-storage/backup k8s/platform/vault
+MANIFEST_DIRS := k8s/argocd k8s/base k8s/smoke-tests k8s/platform/postgres k8s/platform/postgres-restore k8s/platform/object-storage/backup k8s/platform/vault
 PROMETHEUS_RULE_FILES := k8s/platform/postgres/prometheusrule.yaml k8s/platform/vault/prometheusrule.yaml
 SHELL_SCRIPTS := $(wildcard scripts/*.sh scripts/tests/*.sh)
 SCRIPT_TESTS := $(wildcard scripts/tests/*-test.sh)
@@ -19,9 +19,10 @@ lint-manifests: ## kubeconform every kustomization, CRDs included
 		kubectl kustomize "$$dir" | $(KUBECONFORM); \
 	done
 
-lint-helm: ## helmfile lint and kubeconform of the rendered releases
+lint-helm: ## helmfile lint and kubeconform of the rendered releases and of every Helm chart ArgoCD syncs
 	helmfile lint
 	set -o pipefail; helmfile template --include-crds=false | $(KUBECONFORM) -skip CustomResourceDefinition
+	set -o pipefail; ./scripts/render-argocd-helm.sh | $(KUBECONFORM) -skip CustomResourceDefinition
 
 lint-rules: ## promtool check rules on every PrometheusRule spec
 	@set -eo pipefail; for file in $(PROMETHEUS_RULE_FILES); do \

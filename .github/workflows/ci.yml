@@ -28,8 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install helm, helmfile and kubeconform
+      - name: Install helm, helmfile, kubeconform and PyYAML
         run: |
+          pip install "pyyaml==6.0.2"
           helm_version="$(make -s print-HELM_VERSION)"
           helmfile_version="$(make -s print-HELMFILE_VERSION)"
           kubeconform_version="$(make -s print-KUBECONFORM_VERSION)"
