@@ -3,6 +3,8 @@ extends: default
 ignore: |
   apps/*/chart/templates/
   **/dashboard.yaml
+  ansible/collections/
+  ansible/.ansible/
 
 rules:
   document-start: disable

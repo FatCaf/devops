@@ -1,0 +1,39 @@
+---
+- name: Redis
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    group/kubernetes.core.k8s:
+      context: "{{ kube_context }}"
+    kubernetes.core.helm:
+      context: "{{ kube_context }}"
+  tasks:
+    - name: Helm repository bitnami is configured
+      kubernetes.core.helm_repository:
+        name: "{{ charts.redis.repo }}"
+        repo_url: "{{ charts.redis.url }}"
+
+    - name: Secret redis-password exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: redis-password
+            namespace: cache
+          type: Opaque
+          data:
+            password: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/redis ' ~ password_spec) | b64encode }}"
+      no_log: true
+
+    - name: Release redis is deployed
+      kubernetes.core.helm:
+        name: redis
+        chart_ref: "{{ charts.redis.chart }}"
+        chart_version: "{{ charts.redis.version }}"
+        release_namespace: cache
+        values_files:
+          - "{{ repo_root }}/k8s/platform/redis/values.yaml"
+        wait: true
+        wait_timeout: 5m

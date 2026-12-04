@@ -80,6 +80,15 @@ vault:
     limits:
       memory: 64Mi
 
+secrets:
+  existingSecret: tasks-api-secrets
+  keys:
+    databaseUsername: db-username
+    databasePassword: db-password
+    redisPassword: redis-password
+    rabbitmqUsername: rabbitmq-username
+    rabbitmqPassword: rabbitmq-password
+
 service:
   type: ClusterIP
   port: 80

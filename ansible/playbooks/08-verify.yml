@@ -1,0 +1,85 @@
+---
+- name: Verify
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    group/kubernetes.core.k8s:
+      context: "{{ kube_context }}"
+  tasks:
+    - name: PostgreSQL cluster is Ready
+      kubernetes.core.k8s_info:
+        api_version: postgresql.cnpg.io/v1
+        kind: Cluster
+        namespace: "{{ pg_namespace }}"
+        name: "{{ pg_cluster_name }}"
+        wait: true
+        wait_condition:
+          type: Ready
+          status: "True"
+        wait_timeout: 300
+
+    - name: Deployments are Available
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        namespace: "{{ item.namespace }}"
+        name: "{{ item.name }}"
+        wait: true
+        wait_condition:
+          type: Available
+          status: "True"
+        wait_timeout: 300
+      loop:
+        - namespace: cnpg-system
+          name: cnpg-cloudnative-pg
+        - namespace: monitoring
+          name: kube-prometheus-stack-grafana
+        - namespace: monitoring
+          name: kube-prometheus-stack-operator
+        - namespace: "{{ app_namespace }}"
+          name: "{{ app_release }}"
+        - namespace: "{{ app_namespace }}"
+          name: "{{ app_release }}-worker"
+
+    - name: StatefulSet pods are Ready
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ item.namespace }}"
+        name: "{{ item.name }}"
+        wait: true
+        wait_condition:
+          type: Ready
+          status: "True"
+        wait_timeout: 300
+      loop:
+        - namespace: cache
+          name: redis-master-0
+        - namespace: messaging
+          name: rabbitmq-0
+        - namespace: monitoring
+          name: prometheus-kube-prometheus-stack-prometheus-0
+
+    - name: Read Helm releases
+      kubernetes.core.helm_info:
+        name: "{{ item.name }}"
+        release_namespace: "{{ item.namespace }}"
+        context: "{{ kube_context }}"
+      loop:
+        - namespace: monitoring
+          name: kube-prometheus-stack
+        - namespace: cnpg-system
+          name: cnpg
+        - namespace: cache
+          name: redis
+        - namespace: messaging
+          name: rabbitmq
+        - namespace: "{{ app_namespace }}"
+          name: "{{ app_release }}"
+      register: releases
+
+    - name: Show release summary
+      ansible.builtin.debug:
+        msg: "{{ item.status.namespace }}/{{ item.status.name }} {{ item.status.chart }} {{ item.status.status }}"
+      loop: "{{ releases.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"

@@ -54,6 +54,7 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+    {{- if .Values.vault.enabled }}
     - to:
         - namespaceSelector:
             matchLabels:
@@ -65,6 +66,7 @@ spec:
       ports:
         - protocol: TCP
           port: 8200
+    {{- end }}
 {{- end }}
 ---
 apiVersion: batch/v1
@@ -157,6 +159,9 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if not .Values.vault.enabled }}
+            {{- include "tasks-api.secretsVolumeMount" . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
@@ -170,5 +175,7 @@ spec:
                   path: token
                   audience: vault
                   expirationSeconds: 600
+        {{- else }}
+        {{- include "tasks-api.secretsVolume" (dict "root" . "services" false) | nindent 8 }}
         {{- end }}
 {{- end }}

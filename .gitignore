@@ -42,3 +42,7 @@ odd/
 *.tfstate
 *.tfstate.*
 tfplan
+
+ansible/.secrets/
+ansible/collections/
+ansible/.ansible/
