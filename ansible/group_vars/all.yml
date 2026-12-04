@@ -6,7 +6,9 @@ secrets_dir: "{{ inventory_dir }}/.secrets"
 templates_dir: "{{ inventory_dir }}/templates"
 
 namespaces:
+  - cert-manager
   - cnpg-system
+  - backup
   - monitoring
   - database
   - cache
@@ -24,6 +26,16 @@ charts:
     url: https://cloudnative-pg.github.io/charts
     chart: cnpg/cloudnative-pg
     version: 0.29.1
+  cert_manager:
+    repo: jetstack
+    url: https://charts.jetstack.io
+    chart: jetstack/cert-manager
+    version: v1.21.3
+  barman_cloud:
+    repo: cnpg
+    url: https://cloudnative-pg.github.io/charts
+    chart: cnpg/plugin-barman-cloud
+    version: 0.8.1
   redis:
     repo: bitnami
     url: https://charts.bitnami.com/bitnami
@@ -36,10 +48,21 @@ charts:
     version: 15.3.0
 
 password_spec: length=32 chars=ascii_letters,digits
+access_key_spec: length=20 chars=ascii_lowercase,digits
 erlang_cookie_spec: length=32 chars=ascii_letters
 
 pg_cluster_name: pg
 pg_namespace: database
+pg_backup_secret: pg-backup-s3
+pg_scheduled_backup: pg-daily
+
+backup_namespace: backup
+rustfs_image_aws_cli: amazon/aws-cli:2.27.0
+rustfs_image_curl: curlimages/curl:8.11.1
+rustfs_endpoint: http://rustfs.{{ backup_namespace }}.svc.cluster.local:9000
+rustfs_pg_bucket: pg-backups
+rustfs_pg_user: pg-backups
+rustfs_pg_policy: pg-backups-rw
 
 rabbitmq_admin_user: admin
 rabbitmq_app_user: tasks_app

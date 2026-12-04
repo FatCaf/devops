@@ -41,3 +41,9 @@ spec:
       - name: tasks_rw
         ensure: present
         login: false
+
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: rustfs-store

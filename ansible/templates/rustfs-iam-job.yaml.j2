@@ -1,0 +1,93 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rustfs-iam
+  namespace: {{ backup_namespace }}
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: iam
+          image: {{ rustfs_image_curl }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              admin() {
+                method="$1"; path="$2"; shift 2
+                curl -sS -o /tmp/body -w '%{http_code}' -X "$method" \
+                  --aws-sigv4 aws:amz:us-east-1:s3 --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+                  -H 'Content-Type: application/json' "$@" "$S3_ENDPOINT/rustfs/admin/v3/$path"
+              }
+              require_ok() {
+                if [ "$1" != "200" ]; then echo "FAIL $2: HTTP $1 $(cat /tmp/body)"; exit 1; fi
+                echo "ok $2"
+              }
+              require_ok "$(admin PUT "add-canned-policy?name=$POLICY" --data-binary "@/policies/$POLICY.json")" "policy $POLICY"
+              printf '{"secretKey":"%s","status":"enabled"}' "$(cat "/users/$IAM_USER")" > /tmp/user.json
+              require_ok "$(admin PUT "add-user?accessKey=$IAM_USER" --data-binary @/tmp/user.json)" "user $IAM_USER"
+              rm -f /tmp/user.json
+              code=$(admin POST idp/builtin/policy/attach --data "{\"policies\":[\"$POLICY\"],\"user\":\"$IAM_USER\"}")
+              if [ "$code" != "200" ] && ! grep -qi "already" /tmp/body; then
+                echo "FAIL attach $POLICY to $IAM_USER: HTTP $code $(cat /tmp/body)"; exit 1
+              fi
+              echo "ok attach $POLICY -> $IAM_USER"
+          env:
+            - name: S3_ENDPOINT
+              value: {{ rustfs_endpoint }}
+            - name: POLICY
+              value: {{ rustfs_pg_policy }}
+            - name: IAM_USER
+              value: {{ rustfs_pg_user }}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rustfs-root
+                  key: RUSTFS_ACCESS_KEY
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rustfs-root
+                  key: RUSTFS_SECRET_KEY
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: policies
+              mountPath: /policies
+              readOnly: true
+            - name: users
+              mountPath: /users
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      volumes:
+        - name: policies
+          configMap:
+            name: rustfs-iam-policies
+        - name: users
+          secret:
+            secretName: rustfs-iam-users
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi

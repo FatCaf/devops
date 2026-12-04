@@ -1,0 +1,133 @@
+---
+- name: Object storage for backups
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    group/kubernetes.core.k8s:
+      context: "{{ kube_context }}"
+  vars:
+    rustfs_manifests: "{{ repo_root }}/k8s/platform/object-storage/backup"
+    rustfs_root_access_key: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/rustfs-root-access-key ' ~ access_key_spec) }}"
+    rustfs_root_secret_key: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/rustfs-root-secret-key ' ~ password_spec) }}"
+    rustfs_pg_secret_key: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/rustfs-pg-backups ' ~ password_spec) }}"
+    rustfs_pg_policy_json: "{{ lookup('ansible.builtin.file', rustfs_manifests ~ '/iam/' ~ rustfs_pg_policy ~ '.json') }}"
+    rustfs_jobs:
+      - name: rustfs-create-buckets
+        template: rustfs-create-buckets-job.yaml.j2
+      - name: rustfs-iam
+        template: rustfs-iam-job.yaml.j2
+  tasks:
+    - name: Secret rustfs-root exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: rustfs-root
+            namespace: "{{ backup_namespace }}"
+          type: Opaque
+          data:
+            RUSTFS_ACCESS_KEY: "{{ rustfs_root_access_key | b64encode }}"
+            RUSTFS_SECRET_KEY: "{{ rustfs_root_secret_key | b64encode }}"
+      no_log: true
+
+    - name: Secret rustfs-iam-users exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: rustfs-iam-users
+            namespace: "{{ backup_namespace }}"
+          type: Opaque
+          data: "{{ {rustfs_pg_user: rustfs_pg_secret_key | b64encode} }}"
+      no_log: true
+
+    - name: ConfigMap rustfs-iam-policies exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: rustfs-iam-policies
+            namespace: "{{ backup_namespace }}"
+          data: "{{ {rustfs_pg_policy ~ '.json': rustfs_pg_policy_json} }}"
+
+    - name: NetworkPolicies for RustFS exist
+      kubernetes.core.k8s:
+        state: present
+        template: "{{ templates_dir }}/rustfs-networkpolicy.yaml.j2"
+
+    - name: RustFS volume and service exist
+      kubernetes.core.k8s:
+        state: present
+        namespace: "{{ backup_namespace }}"
+        src: "{{ rustfs_manifests }}/{{ item }}"
+      loop:
+        - pvc.yaml
+        - service.yaml
+
+    - name: RustFS deployment is Available
+      kubernetes.core.k8s:
+        state: present
+        namespace: "{{ backup_namespace }}"
+        src: "{{ rustfs_manifests }}/deployment.yaml"
+        wait: true
+        wait_condition:
+          type: Available
+          status: "True"
+        wait_timeout: 300
+
+    - name: Read RustFS setup Jobs
+      kubernetes.core.k8s_info:
+        api_version: batch/v1
+        kind: Job
+        namespace: "{{ backup_namespace }}"
+        name: "{{ item.name }}"
+      loop: "{{ rustfs_jobs }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: rustfs_job_state
+
+    - name: RustFS setup Jobs are created once
+      kubernetes.core.k8s:
+        state: present
+        template: "{{ templates_dir }}/{{ item.item.template }}"
+      loop: "{{ rustfs_job_state.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      when: item.resources | length == 0
+
+    - name: RustFS setup Jobs are Complete
+      kubernetes.core.k8s_info:
+        api_version: batch/v1
+        kind: Job
+        namespace: "{{ backup_namespace }}"
+        name: "{{ item.item.name }}"
+        wait: true
+        wait_condition:
+          type: Complete
+          status: "True"
+        wait_timeout: 300
+      loop: "{{ rustfs_job_state.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      when: item.resources | length > 0 or not ansible_check_mode
+
+    - name: Secret pg-backup-s3 exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ pg_backup_secret }}"
+            namespace: "{{ pg_namespace }}"
+          type: Opaque
+          data:
+            ACCESS_KEY_ID: "{{ rustfs_pg_user | b64encode }}"
+            ACCESS_SECRET_KEY: "{{ rustfs_pg_secret_key | b64encode }}"
+      no_log: true
