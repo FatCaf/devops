@@ -1,7 +1,7 @@
 .PHONY: ansible-deps host-setup host-check ansible-lint
 
 ANSIBLE_DIR := ansible
-ANSIBLE_RUN := cd $(ANSIBLE_DIR) && uvx --from ansible-core
+ANSIBLE_RUN := cd $(ANSIBLE_DIR) && uvx --python $(ANSIBLE_PYTHON) --from ansible-core
 
 ansible-deps: ## Install the pinned Ansible collections into ansible/collections
 	$(ANSIBLE_RUN) ansible-galaxy collection install -r requirements.yml -p collections
@@ -14,4 +14,4 @@ host-check: ansible-deps ## Dry run of host-setup: show what would be installed 
 
 ansible-lint: ansible-deps ## Syntax check and ansible-lint (production profile) for the Ansible playbooks
 	$(ANSIBLE_RUN) ansible-playbook --syntax-check site.yml
-	cd $(ANSIBLE_DIR) && uvx ansible-lint
+	cd $(ANSIBLE_DIR) && uvx --python $(ANSIBLE_PYTHON) ansible-lint

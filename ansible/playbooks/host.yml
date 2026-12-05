@@ -11,6 +11,21 @@
         fail_msg: "host.yml supports macOS with Homebrew only, this host is {{ ansible_facts.system }}"
         quiet: true
 
+    - name: Read hardware architecture
+      ansible.builtin.command: sysctl -n hw.optional.arm64
+      register: hw_arm64
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Refuse to run under Rosetta on Apple Silicon
+      ansible.builtin.assert:
+        that: hw_arm64.stdout != '1' or ansible_facts.machine == 'arm64'
+        fail_msg: >-
+          Ansible runs on an x86_64 Python under Rosetta, Homebrew in /opt/homebrew refuses that.
+          Use make host-setup (it pins ANSIBLE_PYTHON from versions.mk) or an arm64 Python.
+        quiet: true
+
     - name: Locate Homebrew
       ansible.builtin.command: brew --prefix
       register: brew_prefix
