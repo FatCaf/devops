@@ -56,8 +56,19 @@ argocd_pause_app() {
   done
 }
 
+argocd_automated_from_git() {
+  "$ROOT_DIR/scripts/pyyaml.sh" -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))["spec"]["syncPolicy"]["automated"]))' "$1"
+}
+
 argocd_resume_all() {
-  kubectl apply -k "$ROOT_DIR/k8s/argocd" >/dev/null
+  local app file automated
+  for app in $(kubectl get applications -n argocd -o json | jq -r '.items[] | select(.spec.syncPolicy.automated == null) | .metadata.name'); do
+    if [[ "$app" == root ]]; then file="$ROOT_DIR/k8s/argocd/root.yaml"; else file="$ROOT_DIR/k8s/argocd/apps/$app.yaml"; fi
+    [[ -f "$file" ]] || { printf 'WARN: no git file for paused Application %s, left paused\n' "$app" >&2; continue; }
+    automated="$(argocd_automated_from_git "$file")"
+    kubectl patch application "$app" -n argocd --type merge -p "{\"spec\":{\"syncPolicy\":{\"automated\":$automated}}}" >/dev/null
+    printf 'auto-sync restored for %s\n' "$app"
+  done
 }
 
 kms_unseal_key() { keychain_read "$KMS_UNSEAL_KEYCHAIN_ITEM"; }

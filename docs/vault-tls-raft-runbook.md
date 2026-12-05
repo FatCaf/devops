@@ -20,8 +20,8 @@
 С slice 2 всё перечисленное синкает ArgoCD (Applications `vault-platform`, `trust-manager`, `vault-kms`, `vault`,
 `vault-secrets-operator`, `arc-runners` в `k8s/argocd/apps`); сам ArgoCD ставится `make argocd-install` (helm) и дальше управляет собой через Application `argocd`. Self-heal откатывает
 ручные `kubectl scale`/`patch` над этими объектами, поэтому перед ними — `make argocd-pause APP=<имя>` (снимает
-auto-sync с `root` и с этого Application), после — `make argocd-resume` (`kubectl apply -k k8s/argocd`: заново
-применяет `root` и все дочерние Application с auto-sync, и они синкаются из git). Шаги ниже, где раньше был ручной `apply`, — это коммит в `main` и
+auto-sync с `root` и с этого Application), после — `make argocd-resume` (возвращает `automated` из git-файла
+каждому Application на паузе, включая `root`, и они синкаются из git). Шаги ниже, где раньше был ручной `apply`, — это коммит в `main` и
 синк соответствующего Application.
 
 Vault KMS (`vault-kms`, transit auto-unseal) остаётся на file storage, но слушает только TLS: сертификат
@@ -378,9 +378,10 @@ kubectl delete pod vault-0 -n vault && make test-vault
   PVC там не настоящая потеря данных. Восстановление всё равно сначала очищает том, так что результат — ровно архив.
 - StorageClass `standard-retain` оставляет старый PV в состоянии `Released`. Это последний источник данных, если
   архива нет: его можно вручную вернуть в работу (снять `claimRef`) или смонтировать для копирования.
-- `make argocd-resume` применяет `kubectl apply -k k8s/argocd` (root и все дочерние Application из локального
-  checkout). Только `root` не помогал: его sync ждал поставленного на паузу `vault-kms` (OutOfSync, health
-  Progressing) и не возвращал ему `automated`.
+- `make argocd-resume` патчит `automated` из git-файла каждому Application, у которого он снят (`root` и
+  поставленные на паузу). Повторный apply только `root` не помогал: его sync ждал `vault-kms` на паузе (OutOfSync,
+  health Progressing) и не возвращал ему `automated`. `kubectl apply -k k8s/argocd` тоже не годится: он вешает
+  `last-applied-configuration`, и `root` остаётся OutOfSync.
 
 ### Учения 2026-12-05
 
@@ -397,7 +398,11 @@ transit, маркер в KV на месте — 18:04:53. Итого ~11 мин�
    очищает том до распаковки.
 3. `kubectl wait` сразу после `argocd-resume` падал: пода ещё не было. Нужен `--for=create` перед ожиданием `Running`.
 4. `make argocd-resume` (повторный apply только `root`) не вернул auto-sync `vault-kms`; пришлось патчить вручную.
-   Исправлено через `kubectl apply -k k8s/argocd`.
+   Исправлено: `argocd-resume` патчит `automated` из git каждому Application на паузе.
+
+Повторные учения тем же днём одной командой `make vault-kms-restore CONFIRM=yes` после удаления PVC: 60 секунд
+(скачивание 2 с, новый PVC 10 с, очистка и заливка 33 с, распечатывание 1 с, рестарт `vault-0` 14 с), маркер на
+месте, `vault-0` распечатан через transit.
 
 ## 7. Эксплуатация TLS
 
