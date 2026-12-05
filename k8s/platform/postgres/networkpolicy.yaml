@@ -77,6 +77,13 @@ spec:
       ports:
         - protocol: TCP
           port: 9187
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: pg-grants
+      ports:
+        - protocol: TCP
+          port: 5432
   egress:
     # 1. Streaming replication to primary
     - to:
@@ -111,6 +118,37 @@ spec:
         - protocol: TCP
           port: 443
     # 4. DNS resolution
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pg-grants-netpol
+  namespace: database
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: pg-grants
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgresql
+      ports:
+        - protocol: TCP
+          port: 5432
     - to:
         - namespaceSelector: {}
           podSelector:

@@ -3,6 +3,7 @@ kind: Kustomization
 
 resources:
   - root.yaml
+  - apps/argocd.yaml
   - apps/repo-ghcr-arc.yaml
   - apps/repo-bitnami-oci.yaml
   - apps/base.yaml

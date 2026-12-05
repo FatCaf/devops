@@ -15,8 +15,8 @@ argocd-status: ## Show status of ArgoCD applications
 argocd-sync: ## Trigger hard refresh and sync for tasks-api in ArgoCD
 	kubectl annotate application tasks-api -n argocd argocd.argoproj.io/refresh=hard --overwrite
 
-argocd-install: ## Install ArgoCD, the only helmfile release; everything else is synced by ArgoCD from k8s/argocd/apps
-	helmfile -l name=argocd apply
+argocd-install: ## Bootstrap ArgoCD with helm, chart repo/version/values read from k8s/argocd/apps/argocd.yaml; afterwards ArgoCD manages itself
+	@./scripts/argocd-install.sh
 
 argocd-bootstrap: ## Create the argocd/repo-devops secret from bootstrap.env if absent, then apply the root app-of-apps Application
 	@./scripts/argocd-bootstrap.sh

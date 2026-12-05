@@ -7,7 +7,7 @@ source "$(dirname "$0")/common.sh"
 APPS_DIR="$ROOT_DIR/k8s/argocd/apps"
 
 helm_sources() {
-  python3 - "$APPS_DIR"/*.yaml <<'PY'
+  "$ROOT_DIR/scripts/pyyaml.sh" - "$APPS_DIR"/*.yaml <<'PY'
 import sys
 import yaml
 

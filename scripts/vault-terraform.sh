@@ -125,7 +125,7 @@ database_connection_exists() {
 
 require_vault_role() {
   [[ "$(psql_primary -d tasks_db -Atc "SELECT count(*) FROM pg_roles WHERE rolname = 'vault'")" == 1 ]] \
-    || fail "postgres role vault does not exist yet (make db-roles-wait)"
+    || fail "postgres role vault does not exist yet (is the postgres Application Synced? make argocd-pre-vault-wait)"
 }
 
 set_pg_vault_password() {

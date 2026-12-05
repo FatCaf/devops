@@ -26,7 +26,6 @@ secrets/
 *.age
 *.log
 *.tgz
-.helmfile/
 
 .venv/
 __pycache__/

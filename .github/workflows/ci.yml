@@ -28,21 +28,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install helm, helmfile, kubeconform and PyYAML
+      - name: Install helm, kubeconform and PyYAML
         run: |
-          pip install "pyyaml==6.0.2"
+          pip install "pyyaml==$(make -s print-PYYAML_VERSION)"
           helm_version="$(make -s print-HELM_VERSION)"
-          helmfile_version="$(make -s print-HELMFILE_VERSION)"
           kubeconform_version="$(make -s print-KUBECONFORM_VERSION)"
           curl -sSfL "https://get.helm.sh/helm-${helm_version}-linux-amd64.tar.gz" | tar xz
           sudo mv linux-amd64/helm /usr/local/bin/helm
-          helmfile_url="https://github.com/helmfile/helmfile/releases/download/${helmfile_version}"
-          curl -sSfL "${helmfile_url}/helmfile_${helmfile_version#v}_linux_amd64.tar.gz" | tar xz helmfile
-          sudo mv helmfile /usr/local/bin/
           curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${kubeconform_version}/kubeconform-linux-amd64.tar.gz" | tar xz
           sudo mv kubeconform /usr/local/bin/
           helm version --short
-          helmfile --version
       - run: make lint-helm
 
   rules:
@@ -55,7 +50,7 @@ jobs:
           release_url="https://github.com/prometheus/prometheus/releases/download/v${version}"
           curl -sSfL "${release_url}/prometheus-${version}.linux-amd64.tar.gz" | tar xz
           sudo mv "prometheus-${version}.linux-amd64/promtool" /usr/local/bin/
-          pip install "pyyaml==6.0.2"
+          pip install "pyyaml==$(make -s print-PYYAML_VERSION)"
       - run: make lint-rules
 
   scripts:

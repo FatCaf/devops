@@ -20,15 +20,14 @@ lint-manifests: ## kubeconform every kustomization, CRDs included
 		kubectl kustomize "$$dir" | $(KUBECONFORM); \
 	done
 
-lint-helm: ## helmfile lint and kubeconform of the rendered releases and of every Helm chart ArgoCD syncs
-	helmfile lint
-	set -o pipefail; helmfile template --include-crds=false | $(KUBECONFORM) -skip CustomResourceDefinition
+lint-helm: ## kubeconform of every Helm chart ArgoCD syncs, ArgoCD itself included (PyYAML via scripts/pyyaml.sh)
 	set -o pipefail; ./scripts/render-argocd-helm.sh | $(KUBECONFORM) -skip CustomResourceDefinition
 
-lint-rules: ## promtool check rules on every PrometheusRule spec
+lint-rules: ## promtool check rules on every PrometheusRule spec (promtool $(PROMTOOL_VERSION) must be on PATH)
+	@command -v promtool >/dev/null 2>&1 || { echo 'FAIL: promtool is missing; install Prometheus $(PROMTOOL_VERSION) tools (brew install prometheus) or rely on the CI rules job' >&2; exit 1; }
 	@set -eo pipefail; for file in $(PROMETHEUS_RULE_FILES); do \
 		echo "--- $$file"; \
-		python3 -c 'import sys, yaml; yaml.safe_dump(yaml.safe_load(sys.stdin)["spec"], sys.stdout)' < "$$file" | promtool check rules; \
+		./scripts/pyyaml.sh -c 'import sys, yaml; yaml.safe_dump(yaml.safe_load(sys.stdin)["spec"], sys.stdout)' < "$$file" | promtool check rules; \
 	done
 
 lint-scripts: ## bash -n and shellcheck on scripts/*.sh

@@ -46,16 +46,17 @@ platform_state() {
         name: .,
         sync: ($apps[.].status.sync.status // "Missing"),
         health: ($apps[.].status.health.status // "Missing"),
+        phase: ($apps[.].status.operationState.phase // "None"),
         message: ($apps[.].status.operationState.message // $apps[.].status.health.message // "")
       })'
 }
 
 is_ready() {
-  jq -e 'length > 0 and all(.[]; .sync == "Synced" and .health == "Healthy")' >/dev/null
+  jq -e 'length > 0 and all(.[]; .sync == "Synced" and .health == "Healthy" and .phase != "Running" and .phase != "Terminating")' >/dev/null
 }
 
 report_unready() {
-  jq -r '.[] | select(.sync != "Synced" or .health != "Healthy") | "  \(.name): sync=\(.sync) health=\(.health) \(.message)"'
+  jq -r '.[] | select(.sync != "Synced" or .health != "Healthy" or .phase == "Running" or .phase == "Terminating") | "  \(.name): sync=\(.sync) health=\(.health) operation=\(.phase) \(.message)"'
 }
 
 main() {

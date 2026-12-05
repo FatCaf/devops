@@ -18,10 +18,10 @@
   удаления), алерты `VaultSnapshotJobFailed` / `VaultSnapshotTooOld` / `VaultSnapshotNeverSucceeded`.
 
 С slice 2 всё перечисленное синкает ArgoCD (Applications `vault-platform`, `trust-manager`, `vault-kms`, `vault`,
-`vault-secrets-operator`, `arc-runners` в `k8s/argocd/apps`); helmfile ставит только сам ArgoCD. Self-heal откатывает
+`vault-secrets-operator`, `arc-runners` в `k8s/argocd/apps`); сам ArgoCD ставится `make argocd-install` (helm) и дальше управляет собой через Application `argocd`. Self-heal откатывает
 ручные `kubectl scale`/`patch` над этими объектами, поэтому перед ними — `make argocd-pause APP=<имя>` (снимает
 auto-sync с `root` и с этого Application), после — `make argocd-resume` (заново применяет `root`, тот возвращает
-auto-sync детям, и они синкаются из git). Шаги ниже, где раньше был `helmfile ... apply`, — это коммит в `main` и
+auto-sync детям, и они синкаются из git). Шаги ниже, где раньше был ручной `apply`, — это коммит в `main` и
 синк соответствующего Application.
 
 Vault KMS (`vault-kms`, transit auto-unseal) остаётся на file storage, но слушает только TLS: сертификат
