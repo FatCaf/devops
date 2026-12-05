@@ -5,7 +5,7 @@ umask 077
 NS=vault
 KMS_POD=vault-kms-0
 PRIMARY_POD=vault-0
-TIMEOUT_SECONDS=300
+TIMEOUT_SECONDS="${VAULT_POD_TIMEOUT:-900}"
 BACKUP_ROOT="$HOME/vault-backups"
 
 # shellcheck source=scripts/common.sh

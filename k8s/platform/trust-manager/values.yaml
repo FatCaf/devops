@@ -1,0 +1,26 @@
+crds:
+  enabled: true
+
+defaultPackage:
+  enabled: false
+
+app:
+  trust:
+    namespace: vault
+  targetNamespaces:
+    - vault
+    - application
+    - vault-secrets-operator-system
+    - arc-runners
+
+secretTargets:
+  enabled: true
+  authorizedSecrets:
+    - vault-ca
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    memory: 128Mi

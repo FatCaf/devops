@@ -7,7 +7,7 @@ KMS_POD=vault-kms-0
 PRIMARY_POD=vault-0
 TOKEN_SECRET=vault-kms-token
 TOKEN_PERIOD=24h
-TIMEOUT_SECONDS=300
+TIMEOUT_SECONDS="${VAULT_POD_TIMEOUT:-900}"
 
 # shellcheck source=scripts/common.sh
 source "$(dirname "$0")/common.sh"
@@ -81,7 +81,7 @@ refresh_autounseal_token() {
 
 restart_primary() {
   log "Restarting $PRIMARY_POD so it unseals with the current token"
-  kubectl delete pod -n "$NS" "$PRIMARY_POD" --wait=false >/dev/null
+  kubectl delete pod -n "$NS" "$PRIMARY_POD" --ignore-not-found --wait=false >/dev/null
   sleep 3
   wait_for_vault_api "$PRIMARY_POD"
 }

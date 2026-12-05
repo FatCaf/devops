@@ -14,10 +14,10 @@ test-cluster: ## Node Ready and API healthy
 	kubectl wait --for=condition=Ready nodes --all --timeout=30s
 	kubectl get --raw='/readyz' && echo
 
-test-helm: ## Every helmfile release is deployed (charts synced by ArgoCD are checked by test-argocd)
-	@helm list -A -o json | jq -e 'length > 0 and all(.[]; .status == "deployed")' >/dev/null \
-		|| { helm list -A; echo "FAIL: not all releases are deployed"; exit 1; }
-	@helm list -A
+test-helm: ## ArgoCD is the only Helm release and it is deployed; every other chart is owned by an ArgoCD Application (test-argocd)
+	@helm list -A -o json | jq -e 'map(.name) == ["argocd"] and all(.[]; .status == "deployed")' >/dev/null \
+		|| { helm list -A; echo "FAIL: expected exactly one deployed Helm release, argocd (leftover helmfile releases fight ArgoCD)"; exit 1; }
+	@echo "argocd is the only Helm release and it is deployed"
 
 test-traefik: ## Traefik is available and tasks-api has a traefik Ingress
 	kubectl wait --for=condition=Available deploy/traefik -n traefik --timeout=60s
@@ -63,21 +63,21 @@ test-vso: ## Every VaultStaticSecret is Ready and its destination Secret exists
 	done
 	@echo "all VaultStaticSecrets Ready, destination secrets present"
 
-test-vault-snapshot: ## Snapshot CronJob is active and its latest finished Job succeeded
+test-vault-snapshot: ## Snapshot CronJob is active and its latest finished Job, if any, succeeded (first run on schedule or make vault-snapshot-now)
 	@kubectl get cronjob vault-snapshot -n vault -o json | jq -e '.spec.suspend != true' >/dev/null \
 		|| { echo "FAIL: CronJob vault/vault-snapshot is missing or suspended"; exit 1; }
 	@kubectl get jobs -n vault -o json \
-		| jq -e '[.items[] | select(any(.metadata.ownerReferences[]?; .kind == "CronJob" and .name == "vault-snapshot")) | select(any(.status.conditions[]?; (.type == "Complete" or .type == "Failed") and .status == "True"))] | sort_by(.metadata.creationTimestamp) | last | any(.status.conditions[]?; .type == "Complete" and .status == "True")' >/dev/null \
+		| jq -e '[.items[] | select(any(.metadata.ownerReferences[]?; .kind == "CronJob" and .name == "vault-snapshot")) | select(any(.status.conditions[]?; (.type == "Complete" or .type == "Failed") and .status == "True"))] | sort_by(.metadata.creationTimestamp) | last | (. == null or any(.status.conditions[]?; .type == "Complete" and .status == "True"))' >/dev/null \
 		|| { kubectl get jobs -n vault; echo "FAIL: latest finished vault-snapshot Job did not complete (make vault-snapshot-now)"; exit 1; }
-	@echo "vault-snapshot CronJob active, latest snapshot Job completed"
+	@echo "vault-snapshot CronJob active, latest finished snapshot Job (if any) completed"
 
-test-vault-kms-backup: ## vault-kms backup CronJob is active and its latest finished Job succeeded
+test-vault-kms-backup: ## vault-kms backup CronJob is active and its latest finished Job, if any, succeeded (first run on schedule or make vault-kms-backup-now)
 	@kubectl get cronjob vault-kms-backup -n vault -o json | jq -e '.spec.suspend != true' >/dev/null \
 		|| { echo "FAIL: CronJob vault/vault-kms-backup is missing or suspended"; exit 1; }
 	@kubectl get jobs -n vault -o json \
-		| jq -e '[.items[] | select(any(.metadata.ownerReferences[]?; .kind == "CronJob" and .name == "vault-kms-backup")) | select(any(.status.conditions[]?; (.type == "Complete" or .type == "Failed") and .status == "True"))] | sort_by(.metadata.creationTimestamp) | last | any(.status.conditions[]?; .type == "Complete" and .status == "True")' >/dev/null \
+		| jq -e '[.items[] | select(any(.metadata.ownerReferences[]?; .kind == "CronJob" and .name == "vault-kms-backup")) | select(any(.status.conditions[]?; (.type == "Complete" or .type == "Failed") and .status == "True"))] | sort_by(.metadata.creationTimestamp) | last | (. == null or any(.status.conditions[]?; .type == "Complete" and .status == "True"))' >/dev/null \
 		|| { kubectl get jobs -n vault; echo "FAIL: latest finished vault-kms-backup Job did not complete (make vault-kms-backup-now)"; exit 1; }
-	@echo "vault-kms-backup CronJob active, latest kms backup Job completed"
+	@echo "vault-kms-backup CronJob active, latest finished kms backup Job (if any) completed"
 
 test-monitoring: ## Grafana/Prometheus ready, CNPG metrics scraped from all instances
 	kubectl wait --for=condition=Ready pod -n monitoring -l app.kubernetes.io/name=grafana --timeout=120s
@@ -127,18 +127,16 @@ test-arc: ## ARC controller available, listener Ready, runner scale set register
 	kubectl wait --for=condition=Available deploy --all -n arc-systems --timeout=120s
 	kubectl wait --for=condition=Ready pod -n arc-systems -l app.kubernetes.io/component=runner-scale-set-listener --timeout=120s
 	@kubectl get autoscalingrunnersets -n arc-runners -o json | jq -e '.items | length >= 1' >/dev/null \
-		|| { echo "FAIL: no AutoscalingRunnerSet in arc-runners (make arc-runners-apply)"; exit 1; }
+		|| { echo "FAIL: no AutoscalingRunnerSet in arc-runners (make argocd-refresh APP=arc-runners)"; exit 1; }
 	@echo "ARC controller and listener ready, runner scale set present"
 
-test-argocd: ## ArgoCD available, every platform Application Synced and Healthy, tasks-api Synced with Healthy resources except the Ingress
+test-argocd: ## ArgoCD available, root and one Application per file in k8s/argocd/apps, all Synced and Healthy
 	kubectl wait --for=condition=Available deploy --all -n argocd --timeout=120s
-	@kubectl get applications -n argocd -o json \
-		| jq -e '[.items[] | select(.metadata.name != "tasks-api")] | length > 1 and all(.[]; .status.sync.status == "Synced" and .status.health.status == "Healthy")' >/dev/null \
-		|| { kubectl get applications -n argocd; echo "FAIL: not every platform Application is Synced and Healthy (make argocd-platform-wait)"; exit 1; }
-	@kubectl get application tasks-api -n argocd -o json \
-		| jq -e '.status.sync.status == "Synced" and all(.status.resources[] | select(.kind != "Ingress"); (.health.status // "Healthy") == "Healthy")' >/dev/null \
-		|| { kubectl get application tasks-api -n argocd; echo "FAIL: tasks-api is not Synced or has unhealthy resources"; exit 1; }
-	@echo "platform Applications Synced and Healthy; tasks-api Synced, resources Healthy (Ingress health needs make tunnel)"
+	@want=$$(( $$(grep -lxF 'kind: Application' k8s/argocd/apps/*.yaml | wc -l) + 1 )); \
+	kubectl get applications -n argocd -o json \
+		| jq -e --argjson want "$$want" '(.items | length) == $$want and all(.items[]; .status.sync.status == "Synced" and .status.health.status == "Healthy")' >/dev/null \
+		|| { kubectl get applications -n argocd; echo "FAIL: expected $$want Applications, all Synced and Healthy (make argocd-platform-wait)"; exit 1; }
+	@echo "root and every Application are Synced and Healthy"
 
 test-workloads: ## tasks-api and its worker are available and the worker consumes the tasks queue
 	kubectl wait --for=condition=Available deploy/tasks-api deploy/tasks-api-worker -n application --timeout=120s
