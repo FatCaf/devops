@@ -10,7 +10,7 @@ missing_tools=()
 for tool in "${REQUIRED_TOOLS[@]}"; do
   command -v "$tool" >/dev/null 2>&1 || missing_tools+=("$tool")
 done
-(( ${#missing_tools[@]} == 0 )) || fail "missing CLI tools: ${missing_tools[*]}"
+(( ${#missing_tools[@]} == 0 )) || fail "missing CLI tools: ${missing_tools[*]} (run make host-setup)"
 
 load_bootstrap_env
 

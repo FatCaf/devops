@@ -14,8 +14,9 @@ Production-parity local infrastructure platform running on **Minikube** (macOS, 
 
 ## Requirements
 
-* **Docker Desktop**: Minimum 10 GB allocated RAM, 4 CPUs.
-* **CLI Utilities**: `minikube`, `kubectl`, `helm`, `jq`, `terraform`, `openssl`, `python3`, `nc`, `uv` (runs Python with PyYAML when `python3` has none). `make lint` also needs `kubeconform`, `yamllint`, `shellcheck`, `promtool`.
+* **Docker Desktop**: Minimum 10 GB allocated RAM, 4 CPUs (not installed by Ansible; `make host-setup` checks it is running with enough resources).
+* **Homebrew** and **uv** (`uvx` runs Ansible without a local install).
+* **CLI Utilities**: `make host-setup` installs them from Homebrew and checks their versions against `versions.mk`: `minikube`, `kubectl`, `helm`, `jq`, `terraform`, `vault`, `awscli`, `gh`, `kubectl-cnpg`, plus the `make lint` tools `kubeconform`, `yamllint`, `shellcheck`, `promtool`, `gitleaks`. `openssl`, `python3`, `nc` ship with macOS.
 
 ---
 
@@ -48,7 +49,7 @@ make up
 | Step | What it does |
 |---|---|
 | `bootstrap-env-check` | Validates `bootstrap.env`, the GitHub App PEM and the required CLI tools before anything is created |
-| `cluster-up`, `base-apply`, `secrets` | Minikube with Calico, namespaces and StorageClass, generated RustFS root and Grafana admin secrets |
+| `cluster-up`, `base-apply`, `secrets` | Minikube with Calico via `ansible/playbooks/minikube.yml` (a running profile is left alone), namespaces and StorageClass, generated RustFS root and Grafana admin secrets |
 | `storage-iam-keys`, `storage-iam-sync` | Scoped RustFS user keys in `backup/rustfs-iam-users` and their consumer secrets (`database/pg-backup-s3`, `vault/vault-snapshot-s3`, `vault/vault-kms-backup-s3`) |
 | `argocd-install` | Bootstrap `helm upgrade --install` of ArgoCD; chart repo, version and values are read from `k8s/argocd/apps/argocd.yaml`, the Application through which ArgoCD then manages itself |
 | `argocd-bootstrap` | Creates the `argocd/repo-devops` repository secret from `bootstrap.env` if absent (VSO takes it over later), applies the app-of-apps Application `root` (`k8s/argocd/root.yaml`) |
@@ -87,15 +88,20 @@ Only the steps that cannot live in git stay imperative in `make up`: the minikub
 | 9 | `redis`, `rabbitmq`, `arc-runners`, `argocd-repo`, `tasks-api-vso` | Healthy once VSO reads the seeded KV |
 | 10 | `tasks-api` | Migration hook, API and worker |
 
-### Ansible stand (course stage 8)
+### Workstation setup with Ansible
 
-`ansible/` builds a separate, simpler stand on an empty minikube without ArgoCD and without Vault: monitoring, cert-manager, CNPG with barman backups to RustFS, Postgres, Redis, RabbitMQ and the app, each as a numbered playbook in `ansible/playbooks`.
+Ansible prepares the workstation (tools + minikube); ArgoCD owns everything inside the cluster.
 
 ```bash
-make ansible-up                              # whole stack via site.yml
-make ansible-check                           # dry run with diff
-make ansible-update COMPONENT=07-redis       # re-run one component playbook
+make host-setup    # Homebrew CLI tools, version checks against versions.mk, then minikube
+make host-check    # dry run with diff
+make cluster-up    # only the minikube play (also the cluster step of make up)
+make ansible-lint  # syntax check and ansible-lint, production profile
 ```
+
+`ansible/playbooks/host.yml` (macOS only) requires Homebrew and a running Docker Desktop, installs missing formulae, then fails when `terraform` does not satisfy `~> TERRAFORM_VERSION`, `helm` has another major than `HELM_VERSION` or the `kubectl` client is more than one minor away from `K8S_VERSION`; other drift (`kubeconform`, `promtool`, `shellcheck`, `gitleaks`, `yamllint`) is a warning. `ansible/playbooks/minikube.yml` checks Docker CPUs and memory, leaves a running profile alone (warning when it differs from `versions.mk`), starts a stopped one and creates a missing one with the `versions.mk` flags. `host-setup` is not part of `make up`: `bootstrap-env-check` points to it when a tool is missing.
+
+The stage-8 in-cluster playbooks were removed in favour of the ArgoCD app-of-apps (see PRs #13 and #14 in the history).
 
 ### Step 3. Start the network tunnel (separate terminal)
 On macOS with the Docker driver, `minikube tunnel` routes `LoadBalancer` traffic (Traefik on ports 80/443):

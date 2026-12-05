@@ -1,14 +1,7 @@
 .PHONY: cluster-up cluster-down cluster-status tunnel
 
-cluster-up: ## Create the minikube cluster
-	minikube start \
-		--driver=$(MINIKUBE_DRIVER) \
-		--cpus=$(MINIKUBE_CPUS) \
-		--memory=$(MINIKUBE_MEMORY) \
-		--disk-size=$(MINIKUBE_DISK) \
-		--kubernetes-version=$(K8S_VERSION) \
-		--cni=$(MINIKUBE_CNI)
-	kubectl wait --for=condition=Ready nodes --all --timeout=300s
+cluster-up: ansible-deps ## Create or start minikube with the versions.mk parameters (Ansible, leaves a running profile alone)
+	$(ANSIBLE_RUN) ansible-playbook playbooks/minikube.yml
 
 cluster-down: ## Delete the whole cluster
 	minikube delete
