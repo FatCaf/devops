@@ -30,7 +30,7 @@ if [[ -z "${VAULT_CACERT:-}" ]]; then
   mkdir -p "$ROOT_DIR/.vault"
   kubectl get secret vault-ca -n vault -o jsonpath='{.data.ca\.crt}' | base64 -d > "$VAULT_CACERT"
 fi
-[[ -s "$VAULT_CACERT" ]] || { printf 'no Vault CA in %s, run make vault-ca-sync\n' "$VAULT_CACERT" >&2; exit 1; }
+[[ -s "$VAULT_CACERT" ]] || { printf 'no Vault CA in %s, trust-manager Bundle vault-ca has not synced yet (make argocd-status)\n' "$VAULT_CACERT" >&2; exit 1; }
 
 export VAULT_CACERT
 export VAULT_ADDR="${VAULT_ADDR:-https://127.0.0.1:18200}"

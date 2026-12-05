@@ -13,3 +13,14 @@ resources:
   - apps/plugin-barman-cloud.yaml
   - apps/rustfs.yaml
   - apps/postgres.yaml
+  - apps/vault-platform.yaml
+  - apps/trust-manager.yaml
+  - apps/vault-kms.yaml
+  - apps/vault.yaml
+  - apps/vault-secrets-operator.yaml
+  - apps/redis.yaml
+  - apps/rabbitmq.yaml
+  - apps/arc-runners.yaml
+  - apps/argocd-repo.yaml
+  - apps/tasks-api-vso.yaml
+  - apps/tasks-api.yaml

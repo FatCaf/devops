@@ -1,15 +1,4 @@
-.PHONY: redis-vso-apply redis-apply test-redis test-cache
-
-redis-vso-apply: ## Apply VaultAuth and VaultStaticSecret for Redis
-	kubectl apply -k k8s/platform/redis/vso
-	kubectl wait --for=condition=Ready vaultstaticsecret/redis-password -n cache --timeout=60s
-	@echo "Redis secret successfully synced from Vault"
-
-redis-apply: ## Apply Redis network policies, dashboard, and helmfile release
-	kubectl apply -f k8s/platform/redis/networkpolicy.yaml
-	kubectl apply -f k8s/platform/redis/dashboard.yaml
-	helmfile -e default -l name=redis apply
-	kubectl rollout status statefulset/redis-master -n cache --timeout=120s
+.PHONY: test-redis test-cache
 
 test-redis: ## Test Redis pod health, exporter metrics, and network policies
 	kubectl wait --for=condition=Ready pod -n cache -l app.kubernetes.io/name=redis --timeout=60s

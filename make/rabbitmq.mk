@@ -1,17 +1,6 @@
-.PHONY: rabbitmq-vso-apply rabbitmq-apply rabbitmq-ui rabbitmq-password test-rabbitmq test-queue
+.PHONY: rabbitmq-ui rabbitmq-password test-rabbitmq test-queue
 
 TASKS_QUEUE ?= tasks.work
-
-rabbitmq-vso-apply: ## Apply VaultAuth and VaultStaticSecrets (admin from secret/rabbitmq, app user from secret/rabbitmq-app)
-	kubectl apply -k k8s/platform/rabbitmq/vso
-	kubectl wait --for=condition=Ready vaultstaticsecret/rabbitmq-secret vaultstaticsecret/rabbitmq-app-definitions -n messaging --timeout=60s
-	@echo "RabbitMQ secrets successfully synced from Vault"
-
-rabbitmq-apply: ## Apply RabbitMQ network policies, dashboard, and helmfile release
-	kubectl apply -f k8s/platform/rabbitmq/networkpolicy.yaml
-	kubectl apply -f k8s/platform/rabbitmq/dashboard.yaml
-	helmfile -e default -l name=rabbitmq apply
-	kubectl rollout status statefulset/rabbitmq -n messaging --timeout=180s
 
 rabbitmq-ui: ## Port-forward RabbitMQ management UI to http://localhost:15672 (keep it open)
 	kubectl port-forward -n messaging svc/rabbitmq 15672:15672

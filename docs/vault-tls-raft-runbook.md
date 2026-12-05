@@ -9,12 +9,20 @@
   CA Issuer → серверный сертификат `vault-server` (секрет `vault-tls`, 1 год, SAN: `vault*`, `*.vault-internal*`, `127.0.0.1`).
 - `k8s/platform/vault/values.yaml` — HA-режим с Raft, `replicas: 1`, listener с TLS (`tls12`), тот же `seal "transit"`,
   https-пробы, `VAULT_CACERT` внутри пода.
-- `make vault-ca-sync` — копирует только публичный `ca.crt` в `vault-ca` (Secret в `vault`, `application`,
-  `vault-secrets-operator-system`, ConfigMap в `arc-runners`).
+- trust-manager, Bundle `vault-ca` (`k8s/platform/trust-manager/bundle.yaml`) — берёт только публичный `ca.crt` из
+  `vault/vault-tls` и пишет Secret и ConfigMap `vault-ca` (ключ `ca.crt`) в `vault`, `application`,
+  `vault-secrets-operator-system`, `arc-runners`; при перевыпуске CA обновляет их сам.
 - Клиенты: VSO (`caCertSecret: vault-ca`), Vault Agent в чарте приложения (`tls-secret` + `ca-cert`),
   ARC/CI (`VAULT_CACERT`, `caCertificate` у `vault-action`), локальные туннели (`.vault/ca.crt`).
 - Снапшоты: CronJob `vault/vault-snapshot` каждые 6 часов → бакет RustFS `vault-snapshots` (версионирование, ключ без
   удаления), алерты `VaultSnapshotJobFailed` / `VaultSnapshotTooOld` / `VaultSnapshotNeverSucceeded`.
+
+С slice 2 всё перечисленное синкает ArgoCD (Applications `vault-platform`, `trust-manager`, `vault-kms`, `vault`,
+`vault-secrets-operator`, `arc-runners` в `k8s/argocd/apps`); helmfile ставит только сам ArgoCD. Self-heal откатывает
+ручные `kubectl scale`/`patch` над этими объектами, поэтому перед ними — `make argocd-pause APP=<имя>` (снимает
+auto-sync с `root` и с этого Application), после — `make argocd-resume` (заново применяет `root`, тот возвращает
+auto-sync детям, и они синкаются из git). Шаги ниже, где раньше был `helmfile ... apply`, — это коммит в `main` и
+синк соответствующего Application.
 
 Vault KMS (`vault-kms`, transit auto-unseal) остаётся на file storage, но слушает только TLS: сертификат
 `vault-kms-server` (секрет `vault-kms-tls`, тот же CA `vault-ca`), `seal "transit"` у `vault-0` ходит на
@@ -38,14 +46,16 @@ kubectl get pods -n cert-manager  # cert-manager работает
 export VAULT_TOKEN=...            # токен администратора (make vault-admin-login или root из Keychain: security find-generic-password -s vault-0-root -a devops-practice -w)
 ```
 
-Нужны: `kubectl`, `helmfile`, `aws` CLI локально, доступ к ключу распечатывания `vault-kms` (Keychain, запись `vault-kms-0-unseal`).
+Нужны: `kubectl`, `aws` CLI локально, доступ к ключу распечатывания `vault-kms` (Keychain, запись `vault-kms-0-unseal`).
 
 ## 1. Подготовка (без простоя)
 
 ```bash
 make storage-apply                 # бакеты + versioning, IAM-политики и пользователи RustFS (Job rustfs-iam),
                                    # секреты database/pg-backup-s3 и vault/vault-snapshot-s3
-make vault-apply                   # NetworkPolicy, cert-manager TLS, CronJob, PrometheusRule, затем vault-ca-sync
+make argocd-refresh APP=vault-platform   # NetworkPolicy, cert-manager TLS, CronJob, PrometheusRule из main
+make argocd-refresh APP=trust-manager    # Bundle vault-ca раскладывает CA
+make argocd-pause APP=vault-platform     # иначе self-heal снимет suspend
 kubectl patch cronjob vault-snapshot -n vault -p '{"spec":{"suspend":true}}'   # до миграции снапшоты невозможны
 kubectl get secret vault-tls vault-ca -n vault
 for ns in application vault-secrets-operator-system; do kubectl get secret vault-ca -n "$ns"; done
@@ -57,6 +67,7 @@ kubectl get configmap vault-ca -n arc-runners
 ### 2.1 Остановить Vault
 
 ```bash
+make argocd-pause APP=vault
 kubectl scale statefulset vault -n vault --replicas=0
 kubectl wait --for=delete pod/vault-0 -n vault --timeout=120s
 ```
@@ -158,9 +169,8 @@ kubectl delete pod vault-migrate -n vault --wait
 ### 2.5 Новый релиз Vault (TLS + Raft) и инжектор с https-адресом
 
 ```bash
-helmfile -l name=vault diff
-helmfile -l name=vault apply
-kubectl scale statefulset vault -n vault --replicas=1     # helm не возвращает replicas, изменённые kubectl scale
+git push origin main                                      # новые k8s/platform/vault/values.yaml в main
+make argocd-resume                                        # vault синкается из git и возвращает replicas: 1
 kubectl wait --for=condition=Ready pod/vault-0 -n vault --timeout=300s
 ```
 
@@ -181,10 +191,10 @@ make test-vault
 ## 3. Переключение клиентов
 
 ```bash
-helmfile -l name=vault-secrets-operator apply                 # VaultConnection default → https + caCertSecretRef vault-ca
+make argocd-refresh APP=vault-secrets-operator               # VaultConnection default → https + caCertSecretRef vault-ca
 kubectl rollout restart deployment -n vault-secrets-operator-system
 kubectl get vaultstaticsecret -A                              # все Ready/синхронизированы
-helmfile -l name=arc-devops apply                             # раннеры монтируют ConfigMap vault-ca в /etc/vault-ca
+make argocd-refresh APP=arc-runners                          # раннеры монтируют ConfigMap vault-ca в /etc/vault-ca
 ```
 
 Приложение: смержить PR (аннотации `vault.hashicorp.com/tls-secret` и `ca-cert` в чарте, workflow на https и
@@ -202,7 +212,7 @@ CI: мерж в `main` запускает `vault-terraform` apply (https + `caCe
 
 ```bash
 kubectl exec -n vault vault-0 -- env VAULT_TOKEN="$VAULT_TOKEN" vault read auth/kubernetes/role/vault-snapshot
-kubectl patch cronjob vault-snapshot -n vault -p '{"spec":{"suspend":false}}'
+make argocd-resume                # vault-platform возвращает CronJob из git, suspend снимается
 make vault-snapshot-now
 ```
 
@@ -223,10 +233,10 @@ kill %1
 кредиты БД, выданные новым Vault, останутся в Postgres до ручного отзыва.
 
 ```bash
+make argocd-pause APP=vault
 kubectl scale statefulset vault -n vault --replicas=0
 kubectl wait --for=delete pod/vault-0 -n vault --timeout=120s
-git stash -- k8s/platform/vault/values.yaml   # или git checkout <коммит до миграции> -- k8s/platform/vault/values.yaml
-helmfile -l name=vault apply                  # standalone + file + http
+git revert <коммит миграции> && git push origin main   # k8s/platform/vault/values.yaml: standalone + file + http
 ```
 
 Вернуть данные file backend: заново создать под `vault-migrate` манифестом из шага 2.2, затем:
@@ -239,7 +249,7 @@ rmdir /vault/data/file-backend-legacy
 ls -la /vault/data
 '
 kubectl delete pod vault-migrate -n vault --wait
-kubectl scale statefulset vault -n vault --replicas=1
+make argocd-resume                            # vault синкается из git (старые values) и возвращает replicas: 1
 ```
 
 Если подкаталог `file-backend-legacy` повреждён — восстановить из архива:
@@ -249,7 +259,7 @@ kubectl exec -n vault vault-migrate -- sh -ec 'find /vault/data -mindepth 1 -max
 kubectl exec -i -n vault vault-migrate -- tar xzf - -C /vault/data < ~/vault-backups/vault-file-$TS.tgz
 ```
 
-Клиенты: `git stash`/checkout `k8s/platform/vault-secrets-operator/values.yaml` и `helmfile -l name=vault-secrets-operator apply`;
+Клиенты: revert `k8s/platform/vault-secrets-operator/values.yaml` в `main` и `make argocd-refresh APP=vault-secrets-operator`;
 аннотации CA в чарте приложения и `vault-ca` можно оставить — для http-адреса они безвредны. Workflow откатить
 revert-коммитом.
 
@@ -311,12 +321,13 @@ kill %1
 2. Остановить `vault-kms` (`vault-0` при перезапуске не распечатается, пока `vault-kms` не поднят):
 
 ```bash
+make argocd-pause APP=vault-kms
 kubectl scale statefulset vault-kms -n vault --replicas=0
 kubectl wait --for=delete pod/vault-kms-0 -n vault --timeout=120s
 ```
 
 3. Залить архив в PVC `data-vault-kms-0` временным подом под uid 100 / gid 1000 (владелец данных Vault). Если PVC
-потерян, сначала `helmfile -l name=vault-kms apply` создаст новый пустой, затем снова шаг 2:
+потерян, сначала `make argocd-resume` (ArgoCD вернёт StatefulSet и создаст новый пустой PVC), затем снова шаг 2:
 
 ```bash
 kubectl run vault-kms-restore -n vault --image=hashicorp/vault:2.0.4 --restart=Never --overrides='{
@@ -341,7 +352,7 @@ kubectl delete pod vault-kms-restore -n vault
 распечатывания `vault-0`:
 
 ```bash
-kubectl scale statefulset vault-kms -n vault --replicas=1
+make argocd-resume                # vault-kms синкается из git и возвращает replicas: 1
 kubectl wait --for=jsonpath='{.status.phase}'=Running pod/vault-kms-0 -n vault --timeout=180s
 make vault-resume
 make test-vault
@@ -353,7 +364,7 @@ make test-vault
   `kubectl exec -n vault vault-0 -- kill -HUP 1` (или `kubectl delete pod vault-0 -n vault`, распечатается сам).
 - То же для `vault-kms-tls`: `kubectl exec -n vault vault-kms-0 -- kill -HUP 1`. Удаление пода `vault-kms-0`
   оставляет его sealed — после него `make vault-resume`.
-- CA действует 10 лет. При его перевыпуске (`kubectl delete secret vault-ca-keypair -n vault`) — `make vault-ca-sync`,
+- CA действует 10 лет. При его перевыпуске (`kubectl delete secret vault-ca-keypair -n vault`) trust-manager сам обновит `vault-ca` во всех namespace; нужен
   перезапуск VSO, приложений и Vault.
 - Локальная работа: `scripts/with-vault-tunnels.sh` сам кладёт CA в `.vault/ca.crt` (в `.gitignore`) и выставляет
   `VAULT_CACERT`; браузеру для `make vault-ui` нужно доверить этот CA.
