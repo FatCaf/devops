@@ -18,10 +18,10 @@ spec:
         valueFiles:
           - $values/k8s/platform/rabbitmq/values.yaml
     - repoURL: https://github.com/FatCaf/devops.git
-      targetRevision: feat/argocd-vault-slice
+      targetRevision: main
       path: k8s/platform/rabbitmq
     - repoURL: https://github.com/FatCaf/devops.git
-      targetRevision: feat/argocd-vault-slice
+      targetRevision: main
       ref: values
   destination:
     server: https://kubernetes.default.svc
