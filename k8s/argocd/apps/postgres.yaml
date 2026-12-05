@@ -11,7 +11,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/FatCaf/devops.git
-    targetRevision: main
+    targetRevision: feat/terraform-generated-secrets
     path: k8s/platform/postgres
   destination:
     server: https://kubernetes.default.svc

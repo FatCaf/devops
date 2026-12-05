@@ -18,7 +18,7 @@ spec:
         valueFiles:
           - $values/k8s/platform/cloudnative-pg/values.yaml
     - repoURL: https://github.com/FatCaf/devops.git
-      targetRevision: main
+      targetRevision: feat/terraform-generated-secrets
       ref: values
   destination:
     server: https://kubernetes.default.svc
