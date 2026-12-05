@@ -9,6 +9,9 @@ spec:
   mount: secret
   path: rabbitmq
   refreshAfter: 1h
+  rolloutRestartTargets:
+    - kind: StatefulSet
+      name: rabbitmq
   destination:
     name: rabbitmq-secret
     create: true

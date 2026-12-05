@@ -5,40 +5,9 @@ umask 077
 # shellcheck source=scripts/common.sh
 source "$(dirname "$0")/common.sh"
 
-RABBITMQ_ADMIN_USER="admin"
-RABBITMQ_APP_USER="tasks_app"
-
-kv_exists() {
-  vault_pod_lookup kv metadata get -format=json "secret/$1" >/dev/null
-}
-
 kv_put_from_stdin() {
   vault_pod_stdin kv put "secret/$1" - >/dev/null
   printf 'secret/%s written\n' "$1"
-}
-
-seed_generated() {
-  local path="$1" generator="$2"
-  if kv_exists "$path"; then
-    printf 'secret/%s already exists, keeping it\n' "$path"
-    return 0
-  fi
-  "$generator" | kv_put_from_stdin "$path"
-}
-
-random_hex() { openssl rand -hex "$1"; }
-
-generate_redis() {
-  random_hex 24 | jq -Rn '{password: input}'
-}
-
-generate_rabbitmq() {
-  { random_hex 24; random_hex 32; } \
-    | jq -Rn --arg username "$RABBITMQ_ADMIN_USER" '{username: $username, password: input, erlang_cookie: input}'
-}
-
-generate_rabbitmq_app() {
-  random_hex 24 | jq -Rn --arg username "$RABBITMQ_APP_USER" '{username: $username, password: input}'
 }
 
 put_github_app() {
@@ -69,11 +38,6 @@ missing_keys="$(missing_bootstrap_env_keys | tr '\n' ' ')"
 require_vault_root
 vault_pod secrets list -format=json | jq -e 'has("secret/")' >/dev/null \
   || fail "KV mount secret/ does not exist yet (make vault-terraform)"
-
-log "Seeding generated secrets (only when absent)"
-seed_generated redis generate_redis
-seed_generated rabbitmq generate_rabbitmq
-seed_generated rabbitmq-app generate_rabbitmq_app
 
 log "Writing external secrets from $BOOTSTRAP_ENV_FILE"
 put_github_app

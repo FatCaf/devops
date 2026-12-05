@@ -29,10 +29,10 @@ vault-terraform: vault-tf-apply-bootstrap vault-tf-apply-infra ## Apply both Vau
 vault-tf-apply-bootstrap: ## Apply infra/vault-bootstrap (audit, admin + TOTP enrolment, GitHub OIDC); admin password in .vault/
 	@./scripts/vault-terraform.sh infra/vault-bootstrap
 
-vault-tf-apply-infra: ## Apply infra/vault (KV, k8s auth, DB engine); sets the postgres vault password on first run
+vault-tf-apply-infra: ## Apply infra/vault (KV with generated redis/rabbitmq secrets, k8s auth, DB engine); sets the postgres vault password on first run
 	@./scripts/vault-terraform.sh infra/vault
 
-vault-kv-seed: ## Seed KV: generated redis/rabbitmq secrets if absent, bootstrap.env secrets, scoped CI state keys
+vault-kv-seed: ## Seed KV: bootstrap.env secrets and scoped CI state keys (redis/rabbitmq secrets come from vault-tf-apply-infra)
 	@./scripts/vault-kv-seed.sh
 
 vault-admin-login: ## Break-glass: log in to vault-0 with userpass + TOTP, token goes to ~/.vault-token

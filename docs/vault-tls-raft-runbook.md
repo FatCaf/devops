@@ -368,3 +368,27 @@ make test-vault
   перезапуск VSO, приложений и Vault.
 - Локальная работа: `scripts/with-vault-tunnels.sh` сам кладёт CA в `.vault/ca.crt` (в `.gitignore`) и выставляет
   `VAULT_CACERT`; браузеру для `make vault-ui` нужно доверить этот CA.
+
+## 8. Пароли redis и rabbitmq в KV
+
+`secret/redis`, `secret/rabbitmq` и `secret/rabbitmq-app` создаёт Terraform (`infra/vault`, `random_password` +
+`vault_kv_secret_v2`), а не `make vault-kv-seed`. Пароли лежат в state Terraform в бакете RustFS (доступ только у
+scoped-пользователя `terraform-state-rw`).
+
+- Свежий стенд (`make up`): Terraform пишет пароли до синка redis/rabbitmq, ручных шагов нет.
+- Существующий стенд, где значения раньше записал скрипт: первый `make vault-tf-apply-infra` после этого изменения
+  записывает новые пароли поверх старых (новая версия KV). VSO обновляет секреты в течение `refreshAfter` (1h) и
+  перезапускает `redis-master` и `rabbitmq` (`rolloutRestartTargets`). RabbitMQ при старте заново импортирует
+  definitions, поэтому пароли `admin` и `tasks_app` обновляются сами; erlang cookie для одного узла менять безопасно.
+  `tasks-api` получает пароли через Vault Agent и читает их при старте, его нужно перезапустить вручную:
+
+```bash
+make vault-tf-apply-infra
+kubectl rollout restart deployment -n vault-secrets-operator-system   # сразу пересинхронизировать VSS, не ждать 1h
+kubectl rollout status statefulset/redis-master -n cache
+kubectl rollout status statefulset/rabbitmq -n messaging
+kubectl rollout restart deployment/tasks-api deployment/tasks-api-worker -n application
+```
+
+- Плановая ротация: `terraform apply -replace=random_password.<имя>` в `infra/vault` с тем же окружением, что
+  готовит `scripts/vault-terraform.sh` (ключ state, root token), затем те же шаги, что выше.

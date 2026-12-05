@@ -9,6 +9,9 @@ spec:
   mount: secret
   path: redis
   refreshAfter: 1h
+  rolloutRestartTargets:
+    - kind: StatefulSet
+      name: redis-master
   destination:
     name: redis-password
     create: true

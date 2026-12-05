@@ -6,5 +6,9 @@ terraform {
       source  = "hashicorp/vault"
       version = "5.13.0"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "3.7.2"
+    }
   }
 }

@@ -56,8 +56,8 @@ make up
 | `vault-ensure` | Waits for ArgoCD to start `vault-kms-0`, then runs `vault-bootstrap` on a fresh cluster (or `vault-resume` when Vault is initialised but sealed): inits vault-kms, transit auto-unseal, inits vault-0 once ArgoCD has created it in wave 7; keys and root tokens go to the login Keychain, account `devops-practice`: `vault-kms-0-unseal`, `vault-kms-0-root`, `vault-0-recovery`, `vault-0-root`. Legacy `*.vault-init.json` files of a previous cluster are moved to `~/vault-backups/<UTC timestamp>/` first |
 | `argocd-vault-wait` | Waits for sync waves 5-8: `vault-platform`, `trust-manager`, `vault-kms`, `vault` and the Vault Secrets Operator |
 | `db-roles-wait`, `db-grants` | Wait for managed roles, membership options for `vault` and default privileges for `tasks_rw` |
-| `vault-terraform` | Applies `infra/vault-bootstrap` then `infra/vault` with the root token and the scoped `terraform-state-rw` RustFS key. Generates the Vault admin password into `.vault/admin-password`, enrols the admin in TOTP (QR code in `.vault/admin-totp.png`), and on the first run sets a random password for the postgres `vault` role as a SCRAM verifier; Vault rotates it right after creating the connection |
-| `vault-kv-seed` | Generates `secret/redis`, `secret/rabbitmq` and `secret/rabbitmq-app` once, writes the `bootstrap.env` secrets, copies the scoped RustFS keys to `secret/ci/terraform-state` and `secret/ci/terraform-state-ro` for CI |
+| `vault-terraform` | Applies `infra/vault-bootstrap` then `infra/vault` with the root token and the scoped `terraform-state-rw` RustFS key. Generates the Vault admin password into `.vault/admin-password`, enrols the admin in TOTP (QR code in `.vault/admin-totp.png`), and on the first run sets a random password for the postgres `vault` role as a SCRAM verifier; Vault rotates it right after creating the connection. `infra/vault` also generates `secret/redis`, `secret/rabbitmq` and `secret/rabbitmq-app` with `random_password`, so these passwords live in the Terraform state in RustFS; VSO restarts `redis-master` and `rabbitmq` when they change |
+| `vault-kv-seed` | Writes the `bootstrap.env` secrets, copies the scoped RustFS keys to `secret/ci/terraform-state` and `secret/ci/terraform-state-ro` for CI |
 | `argocd-platform-wait` | Waits until `root` and every child are Synced and Healthy. Wave 9 (`redis`, `rabbitmq`, `arc-runners`, `argocd-repo`, `tasks-api-vso`: Helm releases plus their VaultAuth/VaultStaticSecret objects) becomes Healthy once VSO can read the seeded KV; wave 10 is `tasks-api` |
 | `argocd-wait` | `tasks-api` Synced, its migration hook succeeded, Deployments Available |
 
@@ -67,7 +67,7 @@ Everything except ArgoCD lives in `k8s/argocd/apps` and changes through git: com
 
 The Vault CA (public part only) reaches its consumers through trust-manager: Bundle `vault-ca` (`k8s/platform/trust-manager/bundle.yaml`) reads `ca.crt` from `vault/vault-tls` and writes Secret and ConfigMap `vault-ca` (key `ca.crt`) into `vault`, `application`, `vault-secrets-operator-system` and `arc-runners`, and rewrites them when cert-manager renews the CA.
 
-All generated secrets and local files are never printed: Vault and Postgres receive them over stdin, `.vault/` is `0600`. Vault keys and root tokens live only in the login Keychain; `vault-terraform`, `vault-kv-seed` and `test-vault-config` read the root token from the `vault-0-root` item.
+All generated secrets and local files are never printed: Vault and Postgres receive them over stdin or from Terraform (sensitive values), `.vault/` is `0600`. Vault keys and root tokens live only in the login Keychain; `vault-terraform`, `vault-kv-seed` and `test-vault-config` read the root token from the `vault-0-root` item.
 
 ### Step 3. Start the network tunnel (separate terminal)
 On macOS with the Docker driver, `minikube tunnel` routes `LoadBalancer` traffic (Traefik on ports 80/443):

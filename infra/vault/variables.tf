@@ -3,3 +3,13 @@ variable "pg_vault_password" {
   default   = null
   ephemeral = true
 }
+
+variable "rabbitmq_admin_user" {
+  type    = string
+  default = "admin"
+}
+
+variable "rabbitmq_app_user" {
+  type    = string
+  default = "tasks_app"
+}
