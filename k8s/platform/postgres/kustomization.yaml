@@ -11,6 +11,7 @@ resources:
   - schedulebackup.yaml
   - roles.yaml
   - networkpolicy.yaml
+  - grants-job.yaml
 
 configMapGenerator:
   - name: cnpg-grafana-dashboard
@@ -20,3 +21,8 @@ configMapGenerator:
       disableNameSuffixHash: true
       labels:
         grafana_dashboard: "1"
+  - name: pg-grants-sql
+    files:
+      - sql/tasks_rw.sql
+    options:
+      disableNameSuffixHash: true

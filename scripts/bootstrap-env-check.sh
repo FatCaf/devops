@@ -4,7 +4,7 @@ set -euo pipefail
 # shellcheck source=scripts/common.sh
 source "$(dirname "$0")/common.sh"
 
-REQUIRED_TOOLS=(minikube kubectl helm helmfile jq terraform openssl python3 nc base64)
+REQUIRED_TOOLS=(minikube kubectl helm jq terraform openssl python3 uv nc base64)
 
 missing_tools=()
 for tool in "${REQUIRED_TOOLS[@]}"; do

@@ -118,4 +118,4 @@ runs only when the `DB_*` variables above are set (for example with the port-for
 ## Not here on purpose
 
 There is no `Dockerfile`, `.dockerignore` or Helm chart in this directory. Packaging and deploying the service
-(image, chart, helmfile release, NetworkPolicy, ServiceMonitor, CI) is the stage 3 exercise.
+(image, chart, ArgoCD Application, NetworkPolicy, ServiceMonitor, CI) is the stage 3 exercise.

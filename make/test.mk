@@ -14,9 +14,9 @@ test-cluster: ## Node Ready and API healthy
 	kubectl wait --for=condition=Ready nodes --all --timeout=30s
 	kubectl get --raw='/readyz' && echo
 
-test-helm: ## ArgoCD is the only Helm release and it is deployed; every other chart is owned by an ArgoCD Application (test-argocd)
+test-helm: ## The bootstrap Helm release argocd is the only one and it is deployed; every chart, ArgoCD included, is an ArgoCD Application (test-argocd)
 	@helm list -A -o json | jq -e 'map(.name) == ["argocd"] and all(.[]; .status == "deployed")' >/dev/null \
-		|| { helm list -A; echo "FAIL: expected exactly one deployed Helm release, argocd (leftover helmfile releases fight ArgoCD)"; exit 1; }
+		|| { helm list -A; echo "FAIL: expected exactly one deployed Helm release, argocd (leftover Helm releases fight ArgoCD)"; exit 1; }
 	@echo "argocd is the only Helm release and it is deployed"
 
 test-traefik: ## Traefik is available and tasks-api has a traefik Ingress
@@ -111,7 +111,7 @@ test-db-grants: ## vault holds tasks_rw and tasks_app with ADMIN only (no INHERI
 		"$$(kubectl get pod -n database -l cnpg.io/cluster=pg,cnpg.io/instanceRole=primary -o name)" \
 		-c postgres -- psql -XAtq -d tasks_db -c \
 		"SELECT count(*) FROM pg_auth_members am JOIN pg_roles r ON r.oid = am.roleid JOIN pg_roles m ON m.oid = am.member WHERE m.rolname = 'vault' AND r.rolname IN ('tasks_rw', 'tasks_app') AND am.admin_option AND NOT am.inherit_option AND NOT am.set_option;"); \
-	[ "$$count" = 2 ] || { echo "FAIL: vault memberships on tasks_rw/tasks_app are not ADMIN-only (make db-grants-check, make db-grants)"; exit 1; }
+	[ "$$count" = 2 ] || { echo "FAIL: vault memberships on tasks_rw/tasks_app are not ADMIN-only (make db-grants-check; make db-grants re-runs the pg-grants hook)"; exit 1; }
 	@echo "vault has ADMIN-only membership in tasks_rw and tasks_app"
 
 test-backup: ## WAL archiving works and at least one base backup completed

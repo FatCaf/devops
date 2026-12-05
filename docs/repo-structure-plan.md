@@ -45,6 +45,8 @@
 
 **Решение (2026-11-26):** Flux не используем — на целевой работе ArgoCD, и второй GitOps-инструмент только дублировал бы его. **Обновление (2026-12-04), slice 1:** платформа без связи с Vault переехала в ArgoCD app-of-apps. `make argocd-bootstrap` создаёт секрет репозитория из `bootstrap.env` (потом его забирает VSO) и применяет `root`; порядок задают sync waves и health check `Application` в `argocd-cm`, `make argocd-platform-wait` ждёт Synced/Healthy. **Обновление (2026-12-05), slice 2:** в app-of-apps переехали vault-kms, Vault, манифесты `k8s/platform/vault`, trust-manager (Bundle `vault-ca` вместо `make vault-ca-sync`), VSO, redis, rabbitmq, ARC runners, VSO-ресурсы ArgoCD и `tasks-api`. На helmfile остался только ArgoCD. Запечатанный Vault не Ready, поэтому `root` стоит на волне `vault-kms`, пока `make vault-ensure` проводит init/unseal; `make up` ждёт волны по частям (`argocd-pre-vault-wait`, `argocd-vault-wait`, `argocd-platform-wait`).
 
+**Обновление (2026-12-05), slice 3:** helmfile удалён. ArgoCD ставится `make argocd-install` (`helm upgrade --install`, репозиторий, версия чарта и values читаются из `k8s/argocd/apps/argocd.yaml`) и дальше управляет собой через Application `argocd` (волна -2, без finalizer, `prune: false`). Гранты Postgres (`make db-roles-wait`, `make db-grants`) стали PostSync hook Job `pg-grants` в Application `postgres`. Таблицы выше про helmfile — история решения.
+
 ## 4. Целевая структура
 
 ```

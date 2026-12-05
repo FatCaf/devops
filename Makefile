@@ -7,7 +7,7 @@ include make/*.mk
 .PHONY: help up bootstrap-env-check
 
 UP_STEPS := bootstrap-env-check cluster-up base-apply secrets storage-iam-keys storage-iam-sync argocd-install \
-	argocd-bootstrap argocd-pre-vault-wait vault-ensure argocd-vault-wait db-roles-wait db-grants vault-terraform vault-kv-seed \
+	argocd-bootstrap argocd-pre-vault-wait vault-ensure argocd-vault-wait vault-terraform vault-kv-seed \
 	argocd-platform-wait argocd-wait
 
 help: ## Show all commands

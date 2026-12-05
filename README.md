@@ -15,7 +15,7 @@ Production-parity local infrastructure platform running on **Minikube** (macOS, 
 ## Requirements
 
 * **Docker Desktop**: Minimum 10 GB allocated RAM, 4 CPUs.
-* **CLI Utilities**: `minikube`, `kubectl`, `helm`, `helmfile`, `jq`, `terraform`, `openssl`, `python3`, `nc`, `uv`.
+* **CLI Utilities**: `minikube`, `kubectl`, `helm`, `jq`, `terraform`, `openssl`, `python3`, `nc`, `uv` (runs Python with PyYAML when `python3` has none). `make lint` also needs `kubeconform`, `yamllint`, `shellcheck`, `promtool`.
 
 ---
 
@@ -50,12 +50,11 @@ make up
 | `bootstrap-env-check` | Validates `bootstrap.env`, the GitHub App PEM and the required CLI tools before anything is created |
 | `cluster-up`, `base-apply`, `secrets` | Minikube with Calico, namespaces and StorageClass, generated RustFS root and Grafana admin secrets |
 | `storage-iam-keys`, `storage-iam-sync` | Scoped RustFS user keys in `backup/rustfs-iam-users` and their consumer secrets (`database/pg-backup-s3`, `vault/vault-snapshot-s3`, `vault/vault-kms-backup-s3`) |
-| `argocd-install` | ArgoCD, the only helmfile release |
+| `argocd-install` | Bootstrap `helm upgrade --install` of ArgoCD; chart repo, version and values are read from `k8s/argocd/apps/argocd.yaml`, the Application through which ArgoCD then manages itself |
 | `argocd-bootstrap` | Creates the `argocd/repo-devops` repository secret from `bootstrap.env` if absent (VSO takes it over later), applies the app-of-apps Application `root` (`k8s/argocd/root.yaml`) |
-| `argocd-pre-vault-wait` | Waits until the children of `root` in sync waves 0-4 are Synced and Healthy: 0 `base`; 1 Traefik, cert-manager, CNPG, kube-prometheus-stack, ARC controller; 2 barman plugin; 3 RustFS (bucket and IAM Jobs run as PostSync hooks); 4 Postgres cluster `pg`. Meanwhile `root` goes on with wave 5 (`vault-platform`: Vault NetworkPolicies, cert-manager TLS for vault and vault-kms, snapshot and vault-kms backup CronJobs, alerts; `trust-manager` with Bundle `vault-ca`) and wave 6 (`vault-kms`), then stops: a sealed Vault pod is not Ready, so `vault-kms` stays Progressing |
+| `argocd-pre-vault-wait` | Waits until the children of `root` in sync waves -2 to 4 are Synced and Healthy with no sync operation running: -2 `argocd` itself; 0 `base`; 1 Traefik, cert-manager, CNPG, kube-prometheus-stack, ARC controller; 2 barman plugin; 3 RustFS (bucket and IAM Jobs run as PostSync hooks); 4 Postgres cluster `pg`, its managed roles and the `pg-grants` PostSync hook Job. Meanwhile `root` goes on with wave 5 (`vault-platform`: Vault NetworkPolicies, cert-manager TLS for vault and vault-kms, snapshot and vault-kms backup CronJobs, alerts; `trust-manager` with Bundle `vault-ca`) and wave 6 (`vault-kms`), then stops: a sealed Vault pod is not Ready, so `vault-kms` stays Progressing |
 | `vault-ensure` | Waits for ArgoCD to start `vault-kms-0`, then runs `vault-bootstrap` on a fresh cluster (or `vault-resume` when Vault is initialised but sealed): inits vault-kms, transit auto-unseal, inits vault-0 once ArgoCD has created it in wave 7; keys and root tokens go to the login Keychain, account `devops-practice`: `vault-kms-0-unseal`, `vault-kms-0-root`, `vault-0-recovery`, `vault-0-root`. Legacy `*.vault-init.json` files of a previous cluster are moved to `~/vault-backups/<UTC timestamp>/` first |
 | `argocd-vault-wait` | Waits for sync waves 5-8: `vault-platform`, `trust-manager`, `vault-kms`, `vault` and the Vault Secrets Operator |
-| `db-roles-wait`, `db-grants` | Wait for managed roles, membership options for `vault` and default privileges for `tasks_rw` |
 | `vault-terraform` | Applies `infra/vault-bootstrap` then `infra/vault` with the root token and the scoped `terraform-state-rw` RustFS key. Generates the Vault admin password into `.vault/admin-password`, enrols the admin in TOTP (QR code in `.vault/admin-totp.png`), and on the first run sets a random password for the postgres `vault` role as a SCRAM verifier; Vault rotates it right after creating the connection |
 | `vault-kv-seed` | Generates `secret/redis`, `secret/rabbitmq` and `secret/rabbitmq-app` once, writes the `bootstrap.env` secrets, copies the scoped RustFS keys to `secret/ci/terraform-state` and `secret/ci/terraform-state-ro` for CI |
 | `argocd-platform-wait` | Waits until `root` and every child are Synced and Healthy. Wave 9 (`redis`, `rabbitmq`, `arc-runners`, `argocd-repo`, `tasks-api-vso`: Helm releases plus their VaultAuth/VaultStaticSecret objects) becomes Healthy once VSO can read the seeded KV; wave 10 is `tasks-api` |
@@ -63,11 +62,40 @@ make up
 
 The raft snapshot and vault-kms backup CronJobs first run on their schedule; `make vault-snapshot-now` and `make vault-kms-backup-now` run them on demand (restoring a vault-kms archive also needs the `vault-kms-0-unseal` Keychain item).
 
-Everything except ArgoCD lives in `k8s/argocd/apps` and changes through git: commit, push, ArgoCD syncs `main`; `make argocd-refresh APP=<name>` forces a hard refresh. Before manual `kubectl` changes to an ArgoCD-managed object (scaling a Vault StatefulSet, suspending a CronJob), run `make argocd-pause APP=<name>`, otherwise self-heal reverts them; `make argocd-resume` turns auto-sync back on. `platform-apply` upgrades ArgoCD itself. `storage-apply` re-runs the RustFS bucket and IAM hooks, `db-apply` hard-refreshes the `postgres` Application and waits for `pg`.
+Everything except ArgoCD lives in `k8s/argocd/apps` and changes through git: commit, push, ArgoCD syncs `main`; `make argocd-refresh APP=<name>` forces a hard refresh. Before manual `kubectl` changes to an ArgoCD-managed object (scaling a Vault StatefulSet, suspending a CronJob), run `make argocd-pause APP=<name>`, otherwise self-heal reverts them; `make argocd-resume` turns auto-sync back on. ArgoCD upgrades itself: bump `targetRevision` in `k8s/argocd/apps/argocd.yaml` and push. `storage-apply` re-runs the RustFS bucket and IAM hooks, `db-apply` hard-refreshes the `postgres` Application and waits for `pg`, `db-grants` syncs it again to re-run the `pg-grants` hook.
 
 The Vault CA (public part only) reaches its consumers through trust-manager: Bundle `vault-ca` (`k8s/platform/trust-manager/bundle.yaml`) reads `ca.crt` from `vault/vault-tls` and writes Secret and ConfigMap `vault-ca` (key `ca.crt`) into `vault`, `application`, `vault-secrets-operator-system` and `arc-runners`, and rewrites them when cert-manager renews the CA.
 
 All generated secrets and local files are never printed: Vault and Postgres receive them over stdin, `.vault/` is `0600`. Vault keys and root tokens live only in the login Keychain; `vault-terraform`, `vault-kv-seed` and `test-vault-config` read the root token from the `vault-0-root` item.
+
+### How the cluster is built
+
+Only the steps that cannot live in git stay imperative in `make up`: the minikube cluster, namespaces and generated bootstrap secrets (`base-apply`, `secrets`, `storage-iam-*`), the bootstrap `helm` install of ArgoCD, the Vault init/unseal ceremony (`vault-ensure`, keys go to Keychain), Terraform for Vault (`vault-terraform`) and the KV seed (`vault-kv-seed`). Everything else is the app-of-apps `root` (`k8s/argocd/root.yaml`) syncing one Application per file in `k8s/argocd/apps`, in sync-wave order:
+
+| Wave | Applications | Notes |
+|---|---|---|
+| -2 | `argocd` | ArgoCD manages its own Helm chart; no finalizer and `prune: false`, so deleting or breaking the Application never removes ArgoCD |
+| -1 | repository secrets `repo-ghcr-arc`, `repo-bitnami-oci` | OCI Helm repositories |
+| 0 | `base` | Namespaces, StorageClass |
+| 1 | `traefik`, `cert-manager`, `cnpg`, `kube-prometheus-stack`, `arc-controller` | Operators and ingress |
+| 2 | `plugin-barman-cloud` | CNPG backup plugin |
+| 3 | `rustfs` | S3 storage; bucket and IAM PostSync hooks |
+| 4 | `postgres` | Cluster `pg`, DatabaseRoles, NetworkPolicies, PostSync Job `pg-grants` (waits for the roles, then applies `k8s/platform/postgres/sql/tasks_rw.sql` as the CNPG superuser) |
+| 5 | `vault-platform`, `trust-manager` | Vault TLS, NetworkPolicies, backup CronJobs, CA bundle |
+| 6-7 | `vault-kms`, `vault` | Stay Progressing until `vault-ensure` unseals them |
+| 8 | `vault-secrets-operator` | VSO |
+| 9 | `redis`, `rabbitmq`, `arc-runners`, `argocd-repo`, `tasks-api-vso` | Healthy once VSO reads the seeded KV |
+| 10 | `tasks-api` | Migration hook, API and worker |
+
+### Ansible stand (course stage 8)
+
+`ansible/` builds a separate, simpler stand on an empty minikube without ArgoCD and without Vault: monitoring, cert-manager, CNPG with barman backups to RustFS, Postgres, Redis, RabbitMQ and the app, each as a numbered playbook in `ansible/playbooks`.
+
+```bash
+make ansible-up                              # whole stack via site.yml
+make ansible-check                           # dry run with diff
+make ansible-update COMPONENT=07-redis       # re-run one component playbook
+```
 
 ### Step 3. Start the network tunnel (separate terminal)
 On macOS with the Docker driver, `minikube tunnel` routes `LoadBalancer` traffic (Traefik on ports 80/443):
