@@ -37,7 +37,7 @@
       ansible.builtin.assert:
         that:
           - docker_info.rc == 0
-          - not (docker_info.stdout | from_json).ServerErrors
+          - not ((docker_info.stdout | from_json).ServerErrors | default([]))
         fail_msg: Docker CLI or daemon is not reachable. Install Docker Desktop (it is not managed by Ansible) and start it.
         quiet: true
 
