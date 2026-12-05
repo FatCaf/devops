@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - root.yaml
   - apps/repo-ghcr-arc.yaml
+  - apps/repo-bitnami-oci.yaml
   - apps/base.yaml
   - apps/traefik.yaml
   - apps/cert-manager.yaml
