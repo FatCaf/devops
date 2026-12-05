@@ -17,6 +17,10 @@ configs:
             hs.message = obj.status.health.message
           end
         end
+        if obj.status.sync == nil or obj.status.sync.status ~= "Synced" then
+          hs.status = "Progressing"
+          hs.message = "waiting for the application to be synced"
+        end
         if obj.status.operationState ~= nil and obj.status.operationState.phase == "Running" then
           hs.status = "Progressing"
           hs.message = "sync operation is running"
@@ -82,10 +86,10 @@ server:
 repoServer:
   resources:
     requests:
-      cpu: 50m
-      memory: 128Mi
-    limits:
+      cpu: 100m
       memory: 256Mi
+    limits:
+      memory: 1Gi
 
 applicationSet:
   enabled: false
