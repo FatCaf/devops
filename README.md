@@ -4,6 +4,102 @@ A production-style platform on a single local **Minikube** node (macOS, Docker d
 
 ## Architecture
 
+How changes get into the cluster:
+
+```mermaid
+flowchart LR
+    dev["Developer"]
+
+    subgraph laptop["Workstation (macOS)"]
+        ansible["Ansible<br/>make host-setup / cluster-up"]
+        make["make up"]
+        keychain[("Keychain<br/>unseal keys, root tokens")]
+    end
+
+    subgraph github["GitHub"]
+        repo[("FatCaf/devops<br/>main")]
+        ci["ci.yml<br/>lint, kubeconform, gitleaks"]
+        image["image.yml<br/>multi-arch build"]
+        tfwf["vault-terraform.yml<br/>plan on PR, apply on main"]
+        ghcr[("GHCR<br/>tasks-api image")]
+    end
+
+    subgraph k8s["Minikube cluster"]
+        argocd["ArgoCD<br/>root app-of-apps"]
+        runner["ARC runner<br/>arc-devops"]
+        vault["Vault"]
+        platform["Platform and app<br/>Applications, waves -2..10"]
+    end
+
+    dev -->|push / PR| repo
+    repo --> ci
+    repo --> image
+    image -->|push| ghcr
+    image -->|bump appVersion| repo
+    repo --> tfwf
+    tfwf -->|runs on| runner
+    runner -->|"terraform, JWT auth"| vault
+
+    ansible -->|creates| k8s
+    make -->|helm install, root.yaml| argocd
+    make -->|"init / unseal ceremony"| vault
+    make <--> keychain
+
+    argocd -->|watches main| repo
+    argocd -->|syncs| platform
+    platform -->|pulls image| ghcr
+```
+
+What talks to what at runtime:
+
+```mermaid
+flowchart LR
+    client["Client"] -->|"HTTP via make tunnel"| traefik["Traefik"]
+
+    subgraph app["ns application"]
+        api["tasks-api<br/>+ Vault Agent"]
+        worker["tasks-worker<br/>+ Vault Agent"]
+    end
+
+    subgraph data["Data"]
+        pg[("CloudNativePG pg<br/>3 instances<br/>pg-rw / pg-ro")]
+        redis[("Redis")]
+        rmq[("RabbitMQ<br/>queue tasks.work")]
+    end
+
+    subgraph sec["ns vault"]
+        vault["vault-0<br/>raft, TLS"]
+        kms["vault-kms<br/>transit"]
+        vso["Vault Secrets Operator"]
+    end
+
+    rustfs[("RustFS S3<br/>pg-backups, vault-snapshots,<br/>vault-kms-backups, terraform-state")]
+    prom["Prometheus + Grafana"]
+
+    traefik --> api
+    api -->|"rw / ro pools"| pg
+    api -->|cache| redis
+    api -->|publish| rmq
+    rmq -->|consume| worker
+    worker --> pg
+
+    api -.->|"dynamic DB creds,<br/>redis / rabbitmq passwords"| vault
+    worker -.-> vault
+    vault -->|auto-unseal| kms
+    vault -->|"DB engine creates<br/>short-lived users"| pg
+    vso -.->|"reads KV"| vault
+    vso -->|"Secrets for redis, rabbitmq,<br/>ghcr pull, ArgoCD repo, ARC"| data
+
+    pg -->|"WAL + daily base backup<br/>barman-cloud"| rustfs
+    vault -->|"raft snapshot every 6h"| rustfs
+    kms -->|"file backup daily"| rustfs
+
+    prom -.->|scrapes| api
+    prom -.->|scrapes| pg
+    prom -.->|scrapes| redis
+    prom -.->|scrapes| rmq
+```
+
 | Layer | Owner | What it does |
 |---|---|---|
 | Workstation and cluster | Ansible (`ansible/`) | Installs CLI tools with Homebrew, checks them against `versions.mk`, creates or starts minikube |
