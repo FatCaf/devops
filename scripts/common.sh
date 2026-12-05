@@ -41,6 +41,25 @@ keychain_write() {
   [[ "$(security find-generic-password -s "$item" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null)" == "$value" ]] || fail "Keychain item $item was not stored"
 }
 
+require_commands() {
+  local tool missing=()
+  for tool in "$@"; do
+    command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+  done
+  ((${#missing[@]} == 0)) || fail "missing required tools: ${missing[*]}"
+}
+
+argocd_pause_app() {
+  local app
+  for app in root "$1"; do
+    kubectl patch application "$app" -n argocd --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null
+  done
+}
+
+argocd_resume_all() {
+  kubectl apply -k "$ROOT_DIR/k8s/argocd" >/dev/null
+}
+
 kms_unseal_key() { keychain_read "$KMS_UNSEAL_KEYCHAIN_ITEM"; }
 kms_root_token() { keychain_read "$KMS_ROOT_KEYCHAIN_ITEM"; }
 

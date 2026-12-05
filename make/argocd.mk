@@ -39,8 +39,8 @@ argocd-pause: ## Turn off auto-sync of root and one Application before manual ku
 	kubectl patch application root -n argocd --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
 	kubectl patch application "$(APP)" -n argocd --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
 
-argocd-resume: ## Re-apply root with auto-sync; root restores every child Application spec, children sync from git again
-	kubectl apply -f k8s/argocd/root.yaml
+argocd-resume: ## Re-apply root and every child Application from the local k8s/argocd (restores auto-sync even when root's sync waits on a paused child); root then reconciles them to main
+	kubectl apply -k k8s/argocd
 
 argocd-wait: ## Wait until tasks-api is Synced, its sync (migration hook) succeeded and its Deployments are Available
 	kubectl wait --for=jsonpath='{.status.sync.status}'=Synced application/tasks-api -n argocd --timeout=600s
