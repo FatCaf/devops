@@ -1,4 +1,4 @@
-.PHONY: db-apply db-grants db-grants-check db-migrate db-migration-new db-status db-psql db-backup db-backups db-wal db-wal-switch db-now db-restore-drill db-restore-status db-restore-psql db-restore-clean
+.PHONY: db-apply db-grants db-grants-check db-migrate db-migration-new db-status db-psql db-backup db-backups db-wal db-wal-switch db-now db-restore-drill db-restore-status db-restore-psql db-restore-clean db-recover-rows
 
 BARMAN_PLUGIN := barman-cloud.cloudnative-pg.io
 CLEAN_TARGET_TIME = $(shell printf '%s' '$(TARGET_TIME)' | tr -d '\r\n ')
@@ -60,3 +60,6 @@ db-restore-psql: ## Enter into restored database
 
 db-restore-clean: ## Delete the restore drill cluster
 	kubectl delete -k k8s/platform/postgres-restore --ignore-not-found
+
+db-recover-rows: ## Bring back deleted rows: PITR into pg-restore, insert rows whose KEY is missing in pg (TABLE= TARGET_TIME= [KEY=id] [DB=tasks_db] [KEEP_RESTORE=1] CONFIRM=yes)
+	@./scripts/pg-recover-rows.sh
