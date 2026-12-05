@@ -118,3 +118,6 @@ DROP TABLE tasks_fix;
   вернулись в `pg` с исходными `id` за 1 с (`COPY (SELECT * FROM tasks WHERE id NOT IN (...)) TO STDOUT` →
   `COPY tasks FROM STDIN` на primary). Уборка: строки учений удалены, `make db-restore-clean`.
 - Вывод: не хватало одной команды для возврата строк в живой кластер — появилась `make db-recover-rows`.
+- Повтор тем же днём одной командой: 50 строк, `TARGET_TIME=19:05:03Z`, удалены 25, `make db-recover-rows
+  TABLE=tasks TARGET_TIME=... CONFIRM=yes` — 61 с (из них восстановление `pg-restore` 57 с), в `pg` снова 50 строк
+  с исходными `id`, `pg-restore` удалён. `make test-db test-db-grants test-backup` зелёные.
