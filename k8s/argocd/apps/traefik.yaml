@@ -18,7 +18,7 @@ spec:
         valueFiles:
           - $values/k8s/platform/traefik/values.yaml
     - repoURL: https://github.com/FatCaf/devops.git
-      targetRevision: main
+      targetRevision: feat/argocd-vault-slice
       ref: values
   destination:
     server: https://kubernetes.default.svc
