@@ -41,6 +41,36 @@ keychain_write() {
   [[ "$(security find-generic-password -s "$item" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null)" == "$value" ]] || fail "Keychain item $item was not stored"
 }
 
+require_commands() {
+  local tool missing=()
+  for tool in "$@"; do
+    command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+  done
+  ((${#missing[@]} == 0)) || fail "missing required tools: ${missing[*]}"
+}
+
+argocd_pause_app() {
+  local app
+  for app in root "$1"; do
+    kubectl patch application "$app" -n argocd --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null
+  done
+}
+
+argocd_automated_from_git() {
+  "$ROOT_DIR/scripts/pyyaml.sh" -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))["spec"]["syncPolicy"]["automated"]))' "$1"
+}
+
+argocd_resume_all() {
+  local app file automated
+  for app in $(kubectl get applications -n argocd -o json | jq -r '.items[] | select(.spec.syncPolicy.automated == null) | .metadata.name'); do
+    if [[ "$app" == root ]]; then file="$ROOT_DIR/k8s/argocd/root.yaml"; else file="$ROOT_DIR/k8s/argocd/apps/$app.yaml"; fi
+    [[ -f "$file" ]] || { printf 'WARN: no git file for paused Application %s, left paused\n' "$app" >&2; continue; }
+    automated="$(argocd_automated_from_git "$file")"
+    kubectl patch application "$app" -n argocd --type merge -p "{\"spec\":{\"syncPolicy\":{\"automated\":$automated}}}" >/dev/null
+    printf 'auto-sync restored for %s\n' "$app"
+  done
+}
+
 kms_unseal_key() { keychain_read "$KMS_UNSEAL_KEYCHAIN_ITEM"; }
 kms_root_token() { keychain_read "$KMS_ROOT_KEYCHAIN_ITEM"; }
 

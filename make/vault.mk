@@ -1,4 +1,4 @@
-.PHONY: vault-status vault-kms-unseal vault-resume vault-ui vault-bootstrap vault-ensure vault-terraform vault-tf-apply-bootstrap vault-tf-apply-infra vault-kv-seed vault-admin-login vault-snapshot-now vault-kms-backup-now vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
+.PHONY: vault-status vault-kms-unseal vault-resume vault-ui vault-bootstrap vault-ensure vault-terraform vault-tf-apply-bootstrap vault-tf-apply-infra vault-kv-seed vault-admin-login vault-snapshot-now vault-kms-backup-now vault-kms-restore vault-tf-local-init vault-tf-local-plan vault-tf-local-apply
 
 VAULT_TF_DIR ?= infra/vault-bootstrap
 VAULT_USER ?= $(USER)
@@ -51,6 +51,9 @@ vault-kms-backup-now: ## Run the vault-kms file backend backup CronJob once and 
 	kubectl create job -n vault --from=cronjob/vault-kms-backup "$$job"; \
 	kubectl wait --for=condition=complete "job/$$job" -n vault --timeout=600s; \
 	kubectl logs -n vault "job/$$job" --all-containers
+
+vault-kms-restore: ## Restore vault-kms from the latest RustFS archive or BACKUP=vault-kms-<ts>.tar.gz, then unseal and check vault-0; wipes the vault-kms volume, needs CONFIRM=yes
+	@CONFIRM="$(CONFIRM)" BACKUP="$(BACKUP)" ./scripts/vault-kms-restore.sh
 
 vault-tf-local-init: ## Bootstrap, seed, break-glass only: terraform init in VAULT_TF_DIR through tunnels
 	$(LOCAL_TF_ENV) $(TUNNELS) terraform -chdir=$(VAULT_TF_DIR) init

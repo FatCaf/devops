@@ -20,8 +20,8 @@
 С slice 2 всё перечисленное синкает ArgoCD (Applications `vault-platform`, `trust-manager`, `vault-kms`, `vault`,
 `vault-secrets-operator`, `arc-runners` в `k8s/argocd/apps`); сам ArgoCD ставится `make argocd-install` (helm) и дальше управляет собой через Application `argocd`. Self-heal откатывает
 ручные `kubectl scale`/`patch` над этими объектами, поэтому перед ними — `make argocd-pause APP=<имя>` (снимает
-auto-sync с `root` и с этого Application), после — `make argocd-resume` (заново применяет `root`, тот возвращает
-auto-sync детям, и они синкаются из git). Шаги ниже, где раньше был ручной `apply`, — это коммит в `main` и
+auto-sync с `root` и с этого Application), после — `make argocd-resume` (возвращает `automated` из git-файла
+каждому Application на паузе, включая `root`, и они синкаются из git). Шаги ниже, где раньше был ручной `apply`, — это коммит в `main` и
 синк соответствующего Application.
 
 Vault KMS (`vault-kms`, transit auto-unseal) остаётся на file storage, но слушает только TLS: сертификат
@@ -303,38 +303,56 @@ Keychain (`vault-kms-0-unseal`, account `devops-practice`) от того же `v
 Архив снимается с работающего `vault-kms`: file storage пишет каждую запись отдельным файлом, а меняются данные
 редко (ключ transit создаётся один раз). Если автоанзил-токен выпущен после бэкапа, `make vault-resume` выпустит новый.
 
-1. Скачать архив и проверить контрольную сумму:
+### Восстановление: `make vault-kms-restore`
 
 ```bash
-kubectl port-forward -n backup svc/rustfs 19000:9000 &
-export AWS_ACCESS_KEY_ID=vault-kms-backups AWS_DEFAULT_REGION=us-east-1
-export AWS_SECRET_ACCESS_KEY="$(kubectl get secret vault-kms-backup-s3 -n vault -o jsonpath='{.data.ACCESS_SECRET_KEY}' | base64 -d)"
-aws --endpoint-url http://127.0.0.1:19000 s3 ls s3://vault-kms-backups/
-KMS_BACKUP=vault-kms-YYYYMMDDTHHMMSSZ.tar.gz
-mkdir -p ~/vault-backups
-aws --endpoint-url http://127.0.0.1:19000 s3 cp "s3://vault-kms-backups/$KMS_BACKUP" ~/vault-backups/
-aws --endpoint-url http://127.0.0.1:19000 s3 cp "s3://vault-kms-backups/$KMS_BACKUP.sha256" ~/vault-backups/
-kill %1
-(cd ~/vault-backups && shasum -a 256 -c "$KMS_BACKUP.sha256")
+make vault-kms-restore CONFIRM=yes                                   # последний архив из бакета
+make vault-kms-restore CONFIRM=yes BACKUP=vault-kms-YYYYMMDDTHHMMSSZ.tar.gz
+make test-vault
 ```
 
-2. Остановить `vault-kms` (`vault-0` при перезапуске не распечатается, пока `vault-kms` не поднят):
+Без `CONFIRM=yes` цель только объясняет, что сделает, и выходит с ошибкой, ничего не трогая в кластере. С ним
+`scripts/vault-kms-restore.sh`:
+
+1. Через port-forward к RustFS (локальный порт `RUSTFS_LOCAL_PORT`, по умолчанию 19010) под пользователем
+   `vault-kms-backups` (ключ из `vault/vault-kms-backup-s3`, передаётся только в вызовы `aws`) скачивает последний
+   `vault-kms-*.tar.gz` или указанный `BACKUP` и его `.sha256` во временный каталог `mktemp -d`, проверяет sha256 и
+   читаемость архива. Каталог удаляется при выходе, в `$HOME` ничего не пишется.
+2. Снимает auto-sync с `root` и `vault-kms`, масштабирует StatefulSet в 0 и ждёт удаления `vault-kms-0`. Если PVC
+   `data-vault-kms-0` нет — возвращает auto-sync (ArgoCD создаёт под и новый пустой PVC), ждёт `--for=create` и
+   `Running`, затем снова останавливает.
+3. Удаляет завершённые Job'ы `vault-kms-backup-*` (их поды держат `kubernetes.io/pvc-protection` на PVC) и падает,
+   если какой-то бэкап ещё идёт.
+4. Поднимает одноразовый под с образом из живого StatefulSet (uid 100 / gid 1000, restricted securityContext),
+   очищает `/vault/data`, проверяет, что он пуст, потоком распаковывает архив, проверяет, что файлов больше нуля,
+   удаляет под.
+5. `argocd-resume`, ждёт `--for=create` и `Running` для `vault-kms-0`, запускает `scripts/vault-resume.sh`
+   (распечатывание ключом из Keychain, проверка/перевыпуск автоанзил-токена).
+6. Перезапускает `vault-0`, ждёт Ready и проверяет `vault status`: распечатан, seal `transit`. Печатает время по фазам.
+
+### Ручной запасной путь
+
+Те же шаги руками, если скрипт неприменим (имя архива — `KMS_BACKUP`, скачан и проверен как в п. 1 выше через
+`aws --endpoint-url http://127.0.0.1:19000 s3 cp` и `shasum -a 256 -c` во временный каталог):
 
 ```bash
 make argocd-pause APP=vault-kms
 kubectl scale statefulset vault-kms -n vault --replicas=0
-kubectl wait --for=delete pod/vault-kms-0 -n vault --timeout=120s
+kubectl wait --for=delete pod/vault-kms-0 -n vault --timeout=180s
+kubectl get jobs -n vault -o name | grep vault-kms-backup- | xargs -r kubectl delete -n vault   # иначе PVC держит pvc-protection
 ```
 
-3. Залить архив в PVC `data-vault-kms-0` временным подом под uid 100 / gid 1000 (владелец данных Vault). Если PVC
-потерян, сначала `make argocd-resume` (ArgoCD вернёт StatefulSet и создаст новый пустой PVC), затем снова шаг 2:
+Если PVC потерян: `make argocd-resume`, `kubectl wait --for=create pod/vault-kms-0 -n vault --timeout=300s`, дождаться
+`Running`, затем снова три команды выше. Далее временный под с образом `vault` из StatefulSet
+(`kubectl get sts vault-kms -n vault -o jsonpath='{.spec.template.spec.containers[0].image}'`):
 
 ```bash
-kubectl run vault-kms-restore -n vault --image=hashicorp/vault:2.0.4 --restart=Never --overrides='{
+IMAGE="$(kubectl get sts vault-kms -n vault -o jsonpath='{.spec.template.spec.containers[0].image}')"
+kubectl run vault-kms-restore -n vault --image="$IMAGE" --restart=Never --overrides='{
   "spec": {
     "securityContext": {"runAsNonRoot": true, "runAsUser": 100, "runAsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
     "containers": [{
-      "name": "restore", "image": "hashicorp/vault:2.0.4", "command": ["sleep", "3600"],
+      "name": "restore", "image": "'"$IMAGE"'", "command": ["sleep", "3600"],
       "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}},
       "volumeMounts": [{"name": "data", "mountPath": "/vault/data"}]
     }],
@@ -343,20 +361,48 @@ kubectl run vault-kms-restore -n vault --image=hashicorp/vault:2.0.4 --restart=N
 }'
 kubectl wait --for=condition=Ready pod/vault-kms-restore -n vault --timeout=120s
 kubectl exec -i -n vault vault-kms-restore -- \
-  sh -ec 'find /vault/data -mindepth 1 -delete; tar -xzf - -C /vault/data; ls -la /vault/data' \
-  < ~/vault-backups/"$KMS_BACKUP"
+  sh -ec 'find /vault/data -mindepth 1 -delete; tar -xzf - -C /vault/data; find /vault/data -type f | wc -l' \
+  < "$KMS_BACKUP"
 kubectl delete pod vault-kms-restore -n vault
-```
 
-4. Запустить `vault-kms` и распечатать его ключом из Keychain; скрипт же проверит автоанзил-токен и дождётся
-распечатывания `vault-0`:
-
-```bash
-make argocd-resume                # vault-kms синкается из git и возвращает replicas: 1
-kubectl wait --for=jsonpath='{.status.phase}'=Running pod/vault-kms-0 -n vault --timeout=180s
+make argocd-resume
+kubectl wait --for=create pod/vault-kms-0 -n vault --timeout=300s    # сразу после resume пода ещё может не быть
+kubectl wait --for=jsonpath='{.status.phase}'=Running pod/vault-kms-0 -n vault --timeout=300s
 make vault-resume
-make test-vault
+kubectl delete pod vault-0 -n vault && make test-vault
 ```
+
+Замечания:
+
+- На minikube PV — hostPath: заново созданный PVC с тем же именем получает тот же каталог на узле, поэтому удаление
+  PVC там не настоящая потеря данных. Восстановление всё равно сначала очищает том, так что результат — ровно архив.
+- StorageClass `standard-retain` оставляет старый PV в состоянии `Released`. Это последний источник данных, если
+  архива нет: его можно вручную вернуть в работу (снять `claimRef`) или смонтировать для копирования.
+- `make argocd-resume` патчит `automated` из git-файла каждому Application, у которого он снят (`root` и
+  поставленные на паузу). Повторный apply только `root` не помогал: его sync ждал `vault-kms` на паузе (OutOfSync,
+  health Progressing) и не возвращал ему `automated`. `kubectl apply -k k8s/argocd` тоже не годится: он вешает
+  `last-applied-configuration`, и `root` остаётся OutOfSync.
+
+### Учения 2026-12-05
+
+PVC `data-vault-kms-0` удалён вручную, восстановление по старой версии этого раздела. Хронология (UTC): бэкап 17:53,
+удаление PVC 17:54, архив залит 18:01, `vault-kms` распечатан 18:04:34, `vault-0` перезапущен и распечатан через
+transit, маркер в KV на месте — 18:04:53. Итого ~11 минут вместе с разбором проблем. `make test-vault`,
+`test-vault-kms-backup`, `test-vso` зелёные, все Application Healthy.
+
+Что сломалось:
+
+1. Удаление PVC зависло: поды завершённых Job'ов `vault-kms-backup` держали `pvc-protection`. Теперь у Job'ов
+   бэкапа и снапшотов `ttlSecondsAfterFinished: 3600`, а восстановление удаляет их само.
+2. На minikube hostPath новый PVC переиспользует тот же каталог, поэтому «потеря» PVC данные не стёрла; восстановление
+   очищает том до распаковки.
+3. `kubectl wait` сразу после `argocd-resume` падал: пода ещё не было. Нужен `--for=create` перед ожиданием `Running`.
+4. `make argocd-resume` (повторный apply только `root`) не вернул auto-sync `vault-kms`; пришлось патчить вручную.
+   Исправлено: `argocd-resume` патчит `automated` из git каждому Application на паузе.
+
+Повторные учения тем же днём одной командой `make vault-kms-restore CONFIRM=yes` после удаления PVC: 60 секунд
+(скачивание 2 с, новый PVC 10 с, очистка и заливка 33 с, распечатывание 1 с, рестарт `vault-0` 14 с), маркер на
+месте, `vault-0` распечатан через transit.
 
 ## 7. Эксплуатация TLS
 
