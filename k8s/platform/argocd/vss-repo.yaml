@@ -12,5 +12,6 @@ spec:
   destination:
     name: repo-devops
     create: true
+    overwrite: true
     labels:
       argocd.argoproj.io/secret-type: repository

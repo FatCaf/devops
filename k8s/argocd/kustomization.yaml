@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - root.yaml
+  - apps/repo-ghcr-arc.yaml
+  - apps/base.yaml
+  - apps/traefik.yaml
+  - apps/cert-manager.yaml
+  - apps/cnpg.yaml
+  - apps/kube-prometheus-stack.yaml
+  - apps/arc-controller.yaml
+  - apps/plugin-barman-cloud.yaml
+  - apps/rustfs.yaml
+  - apps/postgres.yaml

@@ -14,7 +14,7 @@ test-cluster: ## Node Ready and API healthy
 	kubectl wait --for=condition=Ready nodes --all --timeout=30s
 	kubectl get --raw='/readyz' && echo
 
-test-helm: ## Every Helm release is deployed
+test-helm: ## Every helmfile release is deployed (charts synced by ArgoCD are checked by test-argocd)
 	@helm list -A -o json | jq -e 'length > 0 and all(.[]; .status == "deployed")' >/dev/null \
 		|| { helm list -A; echo "FAIL: not all releases are deployed"; exit 1; }
 	@helm list -A
@@ -130,12 +130,15 @@ test-arc: ## ARC controller available, listener Ready, runner scale set register
 		|| { echo "FAIL: no AutoscalingRunnerSet in arc-runners (make arc-runners-apply)"; exit 1; }
 	@echo "ARC controller and listener ready, runner scale set present"
 
-test-argocd: ## ArgoCD is available, tasks-api is Synced and every resource except the Ingress is Healthy
+test-argocd: ## ArgoCD available, every platform Application Synced and Healthy, tasks-api Synced with Healthy resources except the Ingress
 	kubectl wait --for=condition=Available deploy --all -n argocd --timeout=120s
+	@kubectl get applications -n argocd -o json \
+		| jq -e '[.items[] | select(.metadata.name != "tasks-api")] | length > 1 and all(.[]; .status.sync.status == "Synced" and .status.health.status == "Healthy")' >/dev/null \
+		|| { kubectl get applications -n argocd; echo "FAIL: not every platform Application is Synced and Healthy (make argocd-platform-wait)"; exit 1; }
 	@kubectl get application tasks-api -n argocd -o json \
 		| jq -e '.status.sync.status == "Synced" and all(.status.resources[] | select(.kind != "Ingress"); (.health.status // "Healthy") == "Healthy")' >/dev/null \
 		|| { kubectl get application tasks-api -n argocd; echo "FAIL: tasks-api is not Synced or has unhealthy resources"; exit 1; }
-	@echo "ArgoCD tasks-api Synced, resources Healthy (Ingress health needs make tunnel)"
+	@echo "platform Applications Synced and Healthy; tasks-api Synced, resources Healthy (Ingress health needs make tunnel)"
 
 test-workloads: ## tasks-api and its worker are available and the worker consumes the tasks queue
 	kubectl wait --for=condition=Available deploy/tasks-api deploy/tasks-api-worker -n application --timeout=120s

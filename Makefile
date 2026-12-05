@@ -6,8 +6,8 @@ include make/*.mk
 
 .PHONY: help up bootstrap-env-check
 
-UP_STEPS := bootstrap-env-check cluster-up base-apply secrets platform-core-apply storage-apply \
-	vault-apply platform-vault-apply vault-ensure db-apply db-roles-wait db-grants vault-terraform vault-kv-seed \
+UP_STEPS := bootstrap-env-check cluster-up base-apply secrets storage-iam-keys storage-iam-sync platform-core-apply \
+	argocd-bootstrap argocd-platform-wait vault-apply platform-vault-apply vault-ensure db-roles-wait db-grants vault-terraform vault-kv-seed \
 	platform-vso-apply redis-vso-apply redis-apply rabbitmq-vso-apply rabbitmq-apply \
 	arc-apply arc-runners-apply argocd-apply argocd-wait vault-snapshot-now vault-kms-backup-now
 

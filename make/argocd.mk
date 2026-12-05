@@ -1,4 +1,4 @@
-.PHONY: argocd-ui argocd-password argocd-status argocd-sync argocd-apply argocd-wait
+.PHONY: argocd-ui argocd-password argocd-status argocd-sync argocd-apply argocd-wait argocd-bootstrap argocd-platform-wait argocd-refresh
 
 argocd-ui: ## Open ArgoCD UI via port-forward (http://localhost:8080)
 	kubectl port-forward svc/argocd-server -n argocd 8080:443
@@ -11,6 +11,16 @@ argocd-status: ## Show status of ArgoCD applications
 
 argocd-sync: ## Trigger hard refresh and sync for tasks-api in ArgoCD
 	kubectl annotate application tasks-api -n argocd argocd.argoproj.io/refresh=hard --overwrite
+
+argocd-bootstrap: ## Create the argocd/repo-devops secret from bootstrap.env if absent, then apply the root app-of-apps Application
+	@./scripts/argocd-bootstrap.sh
+
+argocd-platform-wait: ## Wait until root and every platform Application are Synced and Healthy (ARGOCD_PLATFORM_TIMEOUT, default 1800s)
+	@./scripts/argocd-platform-wait.sh
+
+argocd-refresh: ## Hard-refresh one Application (APP=postgres)
+	@[ -n "$(APP)" ] || { echo 'FAIL: APP is required, e.g. make argocd-refresh APP=postgres' >&2; exit 1; }
+	kubectl annotate application "$(APP)" -n argocd argocd.argoproj.io/refresh=hard --overwrite
 
 argocd-apply: ## Apply ArgoCD VSO auth, repo secret sync, and Application manifests
 	kubectl apply -f k8s/platform/argocd/vaultauth.yaml

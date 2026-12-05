@@ -9,7 +9,7 @@ platform-diff: ## Show what helmfile would change
 platform-apply: ## Apply all Helm releases (day-2; up applies them phase by phase)
 	helmfile apply
 
-platform-core-apply: ## Apply Helm releases labelled phase=core (ingress, cert-manager, CNPG, monitoring, ArgoCD, ARC controller, vault-kms)
+platform-core-apply: ## Apply Helm releases labelled phase=core (ArgoCD and vault-kms); the rest of the platform is synced by ArgoCD
 	helmfile -l phase=core apply
 
 platform-vault-apply: ## Apply the primary Vault release (phase=vault); needs make vault-apply first

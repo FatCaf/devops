@@ -4,6 +4,64 @@ global:
 configs:
   params:
     server.insecure: true
+  cm:
+    application.resourceTrackingMethod: annotation
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil then
+        if obj.status.health ~= nil then
+          hs.status = obj.status.health.status
+          if obj.status.health.message ~= nil then
+            hs.message = obj.status.health.message
+          end
+        end
+        if obj.status.operationState ~= nil and obj.status.operationState.phase == "Running" then
+          hs.status = "Progressing"
+          hs.message = "sync operation is running"
+        end
+      end
+      return hs
+    resource.customizations.health.Service: |
+      hs = {}
+      hs.status = "Healthy"
+      hs.message = ""
+      if obj.spec ~= nil and obj.spec.type == "LoadBalancer" then
+        local ingress = nil
+        if obj.status ~= nil and obj.status.loadBalancer ~= nil then
+          ingress = obj.status.loadBalancer.ingress
+        end
+        if ingress == nil or #ingress == 0 then
+          hs.message = "LoadBalancer address pending; on minikube run make tunnel"
+        end
+      end
+      return hs
+    resource.customizations.health.networking.k8s.io_Ingress: |
+      hs = {}
+      hs.status = "Healthy"
+      hs.message = ""
+      if obj.status == nil or obj.status.loadBalancer == nil or obj.status.loadBalancer.ingress == nil then
+        hs.message = "Ingress address pending; on minikube run make tunnel"
+      end
+      return hs
+    resource.customizations.health.postgresql.cnpg.io_Cluster: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = "waiting for the cluster to become ready"
+      if obj.status ~= nil then
+        if obj.status.phase ~= nil then
+          hs.message = obj.status.phase
+        end
+        if obj.status.conditions ~= nil then
+          for _, condition in ipairs(obj.status.conditions) do
+            if condition.type == "Ready" and condition.status == "True" then
+              hs.status = "Healthy"
+            end
+          end
+        end
+      end
+      return hs
 
 server:
   ingress:

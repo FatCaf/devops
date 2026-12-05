@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: repo-ghcr-arc
+  namespace: argocd
+  labels:
+    argocd.argoproj.io/secret-type: repository
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+type: Opaque
+stringData:
+  type: helm
+  name: actions-runner-controller-charts
+  url: ghcr.io/actions/actions-runner-controller-charts
+  enableOCI: "true"
