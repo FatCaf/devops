@@ -1,0 +1,103 @@
+---
+- name: Minikube cluster
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Read Docker resources
+      ansible.builtin.command: docker info --format json
+      register: docker_info
+      changed_when: false
+      check_mode: false
+
+    - name: Require Docker resources for minikube
+      vars:
+        docker: "{{ docker_info.stdout | from_json }}"
+        docker_memory_mb: "{{ (docker.MemTotal | int / 1048576) | int }}"
+      ansible.builtin.assert:
+        that:
+          - docker.NCPU | int >= minikube_cpus | int
+          - docker_memory_mb | int >= minikube_memory_mb | int
+        fail_msg: >-
+          Docker Desktop has {{ docker.NCPU }} CPUs and {{ docker_memory_mb }} MB, minikube needs {{ minikube_cpus }} CPUs and
+          {{ minikube_memory_mb }} MB (versions.mk). Raise them in Docker Desktop > Settings > Resources.
+        quiet: true
+
+    - name: Read minikube profiles
+      ansible.builtin.command: minikube profile list -o json
+      register: profile_list
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Find profile {{ minikube_profile }}
+      ansible.builtin.set_fact:
+        minikube_existing: >-
+          {{ ((profile_list.stdout | default('{}', true) | from_json).valid | default([], true))
+             | selectattr('Name', 'equalto', minikube_profile) | first | default({}) }}
+
+    - name: Read profile status
+      ansible.builtin.command: minikube status -p {{ minikube_profile }} -o json
+      register: minikube_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: minikube_existing | length > 0
+
+    - name: Classify profile state
+      ansible.builtin.set_fact:
+        minikube_state: >-
+          {{ 'missing' if minikube_existing | length == 0
+             else ('running' if (minikube_status.stdout | from_json).Host == 'Running' else 'stopped') }}
+
+    - name: Warn about profile drift from versions.mk
+      vars:
+        actual:
+          kubernetes: "{{ minikube_existing.Config.KubernetesConfig.KubernetesVersion }}"
+          cpus: "{{ minikube_existing.Config.CPUs }}"
+          memory: "{{ minikube_existing.Config.Memory }}"
+        wanted:
+          kubernetes: "{{ k8s_version }}"
+          cpus: "{{ minikube_cpus }}"
+          memory: "{{ minikube_memory_mb }}"
+      ansible.builtin.debug:
+        msg: >-
+          WARN: profile {{ minikube_profile }} runs with {{ actual }}, versions.mk wants {{ wanted }};
+          make cluster-down then make cluster-up to recreate
+      when:
+        - minikube_state != 'missing'
+        - actual != wanted
+
+    - name: Start stopped profile
+      ansible.builtin.command: minikube start -p {{ minikube_profile }}
+      changed_when: true
+      when: minikube_state == 'stopped'
+
+    - name: Create profile
+      ansible.builtin.command:
+        argv:
+          - minikube
+          - start
+          - -p
+          - "{{ minikube_profile }}"
+          - --driver={{ minikube_driver }}
+          - --cpus={{ minikube_cpus }}
+          - --memory={{ minikube_memory_mb }}
+          - --disk-size={{ minikube_disk }}
+          - --kubernetes-version={{ k8s_version }}
+          - --cni={{ minikube_cni }}
+      changed_when: true
+      when: minikube_state == 'missing'
+
+    - name: Wait for nodes Ready
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --context={{ minikube_profile }}
+          - wait
+          - --for=condition=Ready
+          - nodes
+          - --all
+          - --timeout={{ minikube_wait_timeout }}
+      changed_when: false
+      check_mode: false
+      when: not ansible_check_mode or minikube_state == 'running'

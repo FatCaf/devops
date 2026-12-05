@@ -1,0 +1,151 @@
+---
+- name: Workstation CLI tools
+  hosts: localhost
+  gather_facts: true
+  gather_subset:
+    - min
+  tasks:
+    - name: Require macOS
+      ansible.builtin.assert:
+        that: ansible_facts.system == 'Darwin'
+        fail_msg: "host.yml supports macOS with Homebrew only, this host is {{ ansible_facts.system }}"
+        quiet: true
+
+    - name: Read hardware architecture
+      ansible.builtin.command: sysctl -n hw.optional.arm64
+      register: hw_arm64
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Refuse to run under Rosetta on Apple Silicon
+      ansible.builtin.assert:
+        that: hw_arm64.stdout != '1' or ansible_facts.machine == 'arm64'
+        fail_msg: >-
+          Ansible runs on an x86_64 Python under Rosetta, Homebrew in /opt/homebrew refuses that.
+          Use make host-setup (it pins ANSIBLE_PYTHON from versions.mk) or an arm64 Python.
+        quiet: true
+
+    - name: Locate Homebrew
+      ansible.builtin.command: brew --prefix
+      register: brew_prefix
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Require Homebrew
+      ansible.builtin.assert:
+        that: brew_prefix.rc == 0
+        fail_msg: >-
+          Homebrew is not installed or not on PATH. Install it from https://brew.sh
+          (/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)") and re-run make host-setup.
+        quiet: true
+
+    - name: Read Docker daemon info
+      ansible.builtin.command: docker info --format json
+      register: docker_info
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Require a running Docker Desktop
+      ansible.builtin.assert:
+        that:
+          - docker_info.rc == 0
+          - not ((docker_info.stdout | from_json).ServerErrors | default([]))
+        fail_msg: Docker CLI or daemon is not reachable. Install Docker Desktop (it is not managed by Ansible) and start it.
+        quiet: true
+
+    - name: Require system tools shipped with macOS
+      ansible.builtin.command:
+        argv: "{{ ['/usr/bin/which'] + system_tools }}"
+      changed_when: false
+      check_mode: false
+
+    - name: Tap Homebrew repositories
+      community.general.homebrew_tap:
+        name: "{{ homebrew_taps }}"
+        state: present
+
+    - name: Install CLI tools
+      community.general.homebrew:
+        name: "{{ homebrew_packages }}"
+        state: present
+
+- name: Tool versions against versions.mk
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Read terraform version
+      ansible.builtin.command: terraform version -json
+      register: terraform_version_out
+      changed_when: false
+      check_mode: false
+
+    - name: Read helm version
+      ansible.builtin.command: helm version --short
+      register: helm_version_out
+      changed_when: false
+      check_mode: false
+
+    - name: Read kubectl client version
+      ansible.builtin.command: kubectl version --client -o json
+      register: kubectl_version_out
+      changed_when: false
+      check_mode: false
+
+    - name: Require terraform to satisfy ~> {{ versions.TERRAFORM_VERSION }}
+      vars:
+        installed: "{{ (terraform_version_out.stdout | from_json).terraform_version }}"
+        wanted_parts: "{{ versions.TERRAFORM_VERSION.split('.') }}"
+        next_minor: "{{ wanted_parts[0] }}.{{ wanted_parts[1] | int + 1 }}.0"
+      ansible.builtin.assert:
+        that:
+          - installed is version(versions.TERRAFORM_VERSION, '>=')
+          - installed is version(next_minor, '<')
+        fail_msg: "terraform {{ installed }} does not satisfy ~> {{ versions.TERRAFORM_VERSION }} (infra/*/versions.tf)"
+        quiet: true
+
+    - name: Require helm major {{ versions.HELM_VERSION }}
+      vars:
+        installed: "{{ helm_version_out.stdout | regex_search('v?(\\d+)\\.', '\\1') | first }}"
+        wanted: "{{ versions.HELM_VERSION | regex_search('v?(\\d+)\\.', '\\1') | first }}"
+      ansible.builtin.assert:
+        that: installed == wanted
+        fail_msg: "helm {{ helm_version_out.stdout }} has a different major version than {{ versions.HELM_VERSION }}"
+        quiet: true
+
+    - name: Require kubectl within one minor of {{ versions.K8S_VERSION }}
+      vars:
+        client: "{{ (kubectl_version_out.stdout | from_json).clientVersion }}"
+        wanted: "{{ versions.K8S_VERSION | regex_search('v?(\\d+)\\.(\\d+)', '\\1', '\\2') }}"
+      ansible.builtin.assert:
+        that:
+          - client.major == wanted[0]
+          - (client.minor | regex_replace('\\D', '') | int - wanted[1] | int) | abs <= 1
+        fail_msg: "kubectl {{ client.gitVersion }} is outside the supported skew of Kubernetes {{ versions.K8S_VERSION }}"
+        quiet: true
+
+    - name: Read advisory tool versions
+      ansible.builtin.command:
+        argv: "{{ item.command }}"
+      loop: "{{ advisory_versions }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: advisory_out
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Warn about advisory version drift
+      vars:
+        output: "{{ result.stdout | default('') ~ result.stderr | default('') }}"
+        installed: "{{ output | regex_search(result.item.pattern, '\\1') | default(['not installed'], true) | first }}"
+        expected: "{{ result.item.expected | regex_replace('^v', '') }}"
+      ansible.builtin.debug:
+        msg: "WARN: {{ result.item.name }} {{ installed }} differs from versions.mk {{ expected }}"
+      when: installed != expected
+      loop: "{{ advisory_out.results }}"
+      loop_control:
+        loop_var: result
+        label: "{{ result.item.name }}"

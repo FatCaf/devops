@@ -52,7 +52,7 @@ terraform_apply() {
 }
 
 terraform_state_has() {
-  "$TUNNELS" terraform -chdir="$ROOT_DIR/$MODULE" state list 2>/dev/null | grep -qxF "$1"
+  grep -qxF "$1" <<< "$("$TUNNELS" terraform -chdir="$ROOT_DIR/$MODULE" state list 2>/dev/null)"
 }
 
 terraform_import() {
