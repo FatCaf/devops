@@ -18,10 +18,10 @@ spec:
         valueFiles:
           - $values/k8s/platform/trust-manager/values.yaml
     - repoURL: https://github.com/FatCaf/devops.git
-      targetRevision: main
+      targetRevision: feat/argocd-self-and-db-grants
       path: k8s/platform/trust-manager
     - repoURL: https://github.com/FatCaf/devops.git
-      targetRevision: main
+      targetRevision: feat/argocd-self-and-db-grants
       ref: values
   destination:
     server: https://kubernetes.default.svc

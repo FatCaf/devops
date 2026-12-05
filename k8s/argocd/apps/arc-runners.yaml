@@ -18,10 +18,10 @@ spec:
         valueFiles:
           - $values/k8s/platform/arc/runners-values.yaml
     - repoURL: https://github.com/FatCaf/devops.git
-      targetRevision: main
+      targetRevision: feat/argocd-self-and-db-grants
       path: k8s/platform/arc
     - repoURL: https://github.com/FatCaf/devops.git
-      targetRevision: main
+      targetRevision: feat/argocd-self-and-db-grants
       ref: values
   destination:
     server: https://kubernetes.default.svc
